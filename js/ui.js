@@ -1173,6 +1173,8 @@ ${L} .tt-mt{font-size:11px;padding:1px 7px 2px 4px;border-width:2px;box-shadow:1
 ${L} .tt-mt .tt-ic{font-size:14px}
 ${L} .tt-mt:nth-last-child(n+3){display:none}
 ${L} .tt-speedo{bottom:calc(var(--sab) + 10px)}
+/* téléphone : écran dégagé — ni classement, ni minimap, ni bulles/alertes/invites */
+${L} .tt-rank,${L} .tt-mm,${L} .tt-toasts,${L} .tt-minis,${L} .tt-prompt{display:none!important}
 ${L} .tt-boost{font-size:12px;padding:2px 10px 3px;border-width:2.5px}
 ${L} .tt-boost .tt-ic{font-size:16px}
 ${L} .tt-tbtn{bottom:calc(var(--sab) + 12px);border-width:3px;border-radius:20px;box-shadow:0 5px 0 var(--ink),0 8px 10px rgba(29,26,46,.2)}
