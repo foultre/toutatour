@@ -2179,6 +2179,10 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     };
     pts.forEach((p) => grow(p.x, p.z, cw * 0.7));
     islands.forEach((o) => grow(o.p.x, o.p.z, o.r));
+    // terres en polygones (île de Ré) : seule l'île principale agrandit le cadre
+    (Array.isArray(ex.lands) ? ex.lands : []).forEach((L) => {
+      if (L && L.main && Array.isArray(L.pts)) L.pts.forEach((p) => grow(p[0], p[1], 6));
+    });
     whirls.forEach((o) => grow(o.p.x, o.p.z, o.r));
     buoys.forEach((p) => grow(p.x, p.z, 2));
     gates.forEach((g) => grow(g.x, g.z, g.hw));
@@ -2283,6 +2287,36 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
         else g.moveTo(p[0] + jx, p[1] + jy);
       });
     };
+
+    // terres en polygones (île de Ré : silhouette réelle) : remplissage pêche hachuré, contour encré
+    const lands = MM.data && MM.data.extras && Array.isArray(MM.data.extras.lands) ? MM.data.extras.lands : [];
+    lands.forEach((L) => {
+      if (!L || !Array.isArray(L.pts) || L.pts.length < 3) return;
+      const path = () => {
+        g.beginPath();
+        L.pts.forEach((p, i) => (i ? g.lineTo(mx(p[0]), mz(p[1])) : g.moveTo(mx(p[0]), mz(p[1]))));
+        g.closePath();
+      };
+      g.save();
+      path();
+      g.fillStyle = L.main ? '#f6cdb0' : '#d9e6b8';
+      g.fill();
+      g.clip();
+      g.strokeStyle = L.main ? 'rgba(201,131,120,.6)' : 'rgba(120,150,90,.45)';
+      g.lineWidth = 1;
+      for (let o2 = -hh; o2 < w + hh; o2 += 4) {
+        g.beginPath();
+        g.moveTo(o2, hh);
+        g.lineTo(o2 + hh, 0);
+        g.stroke();
+      }
+      g.restore();
+      path();
+      g.strokeStyle = INK;
+      g.lineWidth = L.main ? 1.6 : 1.1;
+      g.lineJoin = 'round';
+      g.stroke();
+    });
 
     // couloir du parcours (large trait bleu pâle) + bords au crayon
     const poly = m.pts.map((p) => [mx(p.x), mz(p.z)]);

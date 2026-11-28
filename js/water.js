@@ -296,6 +296,97 @@
   let exGX = 0;
   let exGZ = 0;
   let exVY = 0;
+  let exVX = 0; // vitesse orbitale horizontale des extras (houle de tempête seulement)
+  let exVZ = 0;
+
+  // ---------------------------------------------------------------------------
+  // Houle de tempête (niveau 9, île de Ré) : hauteur pure (comme le clapot, hors inversion de Gerstner) sous un
+  // masque spatial lisse M(x, z) ∈ [0, 1]. Composante 0 : Stokes 2e ordre η = A cos θ + (kA²/2) cos 2θ (crêtes
+  // pointues, creux plats) ; autres : A cos θ. θ = k·(x, z) − ω t + φ, ω² = g k. Repère du masque : u = (p − o)·a
+  // (long de l'île), v = (p − o)·n (vers le large) ; M = A(u) · S(v − vc(u)) · F(v), vc = table linéaire de la côte.
+  // CPU (sample / heightAt) et GPU (ttStorm) suivent exactement la même formule. Aucun coût si inactive.
+  // ---------------------------------------------------------------------------
+  const STORM_MAXW = 3;
+  const STORM_NC = 24; // valeurs de la table de côte vc(u)
+  const STK = new Float64Array(STORM_MAXW * 8); // kx, kz, A, ω, φ, dirX, dirZ, k
+  const STC = new Float64Array(STORM_NC);
+  const STF = new Float64Array(16); // ox, oz, ax, az, nx, nz, u0, du, a0, a1, b0, b1, v0, v1, f0, f1
+  let nStorm = 0;
+  let stormB = 0; // amplitude de l'harmonique de Stokes (composante 0)
+  let stormVelK = 0.8;
+  let stormLook = 0; // assombrissement de la mer (météo, rendu seulement)
+  let stM = 0, stGX = 0, stGZ = 0, stH = 0, stHG = 0, stHZ = 0, stVX = 0, stVY = 0, stVZ = 0, stEta = 0;
+  function ssK(a, b, x) {
+    const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a);
+    return t * t * (3 - 2 * t);
+  }
+  function ssD(a, b, x) {
+    if (x <= a || x >= b) return 0;
+    const t = (x - a) / (b - a);
+    return (6 * t * (1 - t)) / (b - a);
+  }
+  // masque + gradient → stM, stGX, stGZ
+  function stormMask(x, z) {
+    const rx = x - STF[0], rz = z - STF[1];
+    const u = rx * STF[2] + rz * STF[3];
+    const v = rx * STF[4] + rz * STF[5];
+    let fi = (u - STF[6]) / STF[7];
+    let slope = 0;
+    if (fi < 0) fi = 0;
+    else if (fi > STORM_NC - 1.001) fi = STORM_NC - 1.001;
+    else slope = 1;
+    const i0 = Math.floor(fi), fr = fi - i0;
+    const c0 = STC[i0], c1 = STC[i0 + 1];
+    const vc = c0 + (c1 - c0) * fr;
+    const dvc = slope * (c1 - c0) / STF[7];
+    const sIn = ssK(STF[8], STF[9], u), sOut = 1 - ssK(STF[10], STF[11], u);
+    const A = sIn * sOut;
+    const dA = ssD(STF[8], STF[9], u) * sOut - sIn * ssD(STF[10], STF[11], u);
+    const w = v - vc;
+    const S = ssK(STF[12], STF[13], w), dS = ssD(STF[12], STF[13], w);
+    const F = 1 - ssK(STF[14], STF[15], v), dF = -ssD(STF[14], STF[15], v);
+    stM = A * S * F;
+    const dMu = dA * S * F - A * dS * dvc * F;
+    const dMv = A * (dS * F + S * dF);
+    stGX = dMu * STF[2] + dMv * STF[4];
+    stGZ = dMu * STF[3] + dMv * STF[5];
+  }
+  // houle complète au point monde (x, z) → stH, stHG (∂h/∂x), stHZ (∂h/∂z), vitesses stVX/stVY/stVZ
+  function evalStorm(x, z, t, wantGrad) {
+    stH = stHG = stHZ = stVX = stVY = stVZ = stEta = 0;
+    stormMask(x, z);
+    if (stM <= 0 && stGX === 0 && stGZ === 0) return;
+    let eta = 0, ex = 0, ez = 0, et = 0, ux = 0, uz = 0;
+    for (let i = 0; i < nStorm; i++) {
+      const o = i * 8;
+      const th = STK[o] * x + STK[o + 1] * z - STK[o + 3] * t + STK[o + 4];
+      const c = Math.cos(th), s = Math.sin(th);
+      const A = STK[o + 2], om = STK[o + 3];
+      eta += A * c;
+      ex -= A * STK[o] * s;
+      ez -= A * STK[o + 1] * s;
+      et += A * om * s;
+      const hv = A * om * c * stormVelK;
+      ux += hv * STK[o + 5];
+      uz += hv * STK[o + 6];
+      if (i === 0 && stormB !== 0) {
+        const c2 = Math.cos(2 * th), s2 = Math.sin(2 * th);
+        eta += stormB * c2;
+        ex -= 2 * stormB * STK[o] * s2;
+        ez -= 2 * stormB * STK[o + 1] * s2;
+        et += 2 * stormB * om * s2;
+      }
+    }
+    stEta = eta;
+    stH = stM * eta;
+    stVY = stM * et;
+    if (wantGrad) {
+      stHG = stM * ex + eta * stGX;
+      stHZ = stM * ez + eta * stGZ;
+      stVX = stM * ux;
+      stVZ = stM * uz;
+    }
+  }
 
   // Chutes : hauteur (offset de niveau, ≤ 0) + gradient + vitesse verticale (turbulences). Sans allocation.
   let flH = 0;
@@ -566,6 +657,16 @@
         gz += g * rz;
       }
     }
+    exVX = exVZ = 0;
+    if (nStorm > 0) {
+      evalStorm(x, z, t, wantGrad);
+      h += stH;
+      gx += stHG;
+      gz += stHZ;
+      vy += stVY;
+      exVX = stVX;
+      exVZ = stVZ;
+    }
     exH = h;
     exGX = gx;
     exGZ = gz;
@@ -710,7 +811,7 @@
     const invLen = 1 / Math.sqrt(gx * gx + 1 + gz * gz);
     out.height = y + exH + chH;
     out.normal.set(-gx * invLen, invLen, -gz * invLen);
-    out.velocity.set(vx + chVX, vy + exVY + chVY, vz + chVZ);
+    out.velocity.set(vx + chVX + exVX, vy + exVY + chVY, vz + chVZ + exVZ);
     return out;
   };
 
@@ -897,6 +998,70 @@
     Water.params.chopScale = CHOP_SCALE;
     Water.params.chopSumAmplitude = CHOP_SUM_A;
     pushChopUniforms();
+  };
+
+  // Houle de tempête (voir evalStorm). cfg = {
+  //   waves: [{ L, A, dir (rad, plan x/z : propagation (cos, sin)), phi }] (≤ 3 ; la 1re reçoit l'harmonique de Stokes),
+  //   frame: { ox, oz, ax, az, nx, nz } (a, n unitaires), coast: { u0, du, v: [≤ 24 valeurs] },
+  //   uIn: [a0, a1], uOut: [b0, b1], vOn: [v0, v1] (au-dessus de vc), vFar: [f0, f1], velK }  ; null = aucune.
+  const STORM_INFO = { active: false, waves: [], sumAmplitude: 0, stokes: 0 };
+  Water.storm = STORM_INFO;
+  Water.setStorm = function (cfg) {
+    nStorm = 0;
+    stormB = 0;
+    STORM_INFO.active = false;
+    STORM_INFO.waves.length = 0;
+    STORM_INFO.sumAmplitude = 0;
+    if (cfg && Array.isArray(cfg.waves) && cfg.frame) {
+      const F = cfg.frame;
+      STF[0] = num(F.ox, 0); STF[1] = num(F.oz, 0);
+      STF[2] = num(F.ax, 1); STF[3] = num(F.az, 0); STF[4] = num(F.nx, 0); STF[5] = num(F.nz, 1);
+      const co = cfg.coast || {};
+      STF[6] = num(co.u0, 0); STF[7] = Math.max(1, num(co.du, 50));
+      const cv = Array.isArray(co.v) ? co.v : [];
+      for (let i = 0; i < STORM_NC; i++) STC[i] = num(cv[Math.min(i, cv.length - 1)], 0);
+      const p2 = (a, i, d) => num(a && a[i], d);
+      STF[8] = p2(cfg.uIn, 0, -1e5); STF[9] = Math.max(STF[8] + 1, p2(cfg.uIn, 1, -1e5 + 1));
+      STF[10] = p2(cfg.uOut, 0, 1e5); STF[11] = Math.max(STF[10] + 1, p2(cfg.uOut, 1, 1e5 + 1));
+      STF[12] = p2(cfg.vOn, 0, 0); STF[13] = Math.max(STF[12] + 1, p2(cfg.vOn, 1, 50));
+      STF[14] = p2(cfg.vFar, 0, 1e5); STF[15] = Math.max(STF[14] + 1, p2(cfg.vFar, 1, 1e5 + 1));
+      stormVelK = num(cfg.velK, 0.8);
+      const n = Math.min(STORM_MAXW, cfg.waves.length);
+      for (let i = 0; i < n; i++) {
+        const w = cfg.waves[i] || {};
+        const L = Math.max(5, num(w.L, 150));
+        const k = TWO_PI / L;
+        const dir = num(w.dir, 0);
+        const o = i * 8;
+        STK[o] = k * Math.cos(dir); STK[o + 1] = k * Math.sin(dir);
+        STK[o + 2] = Math.max(0, num(w.A, 0)); STK[o + 3] = Math.sqrt(G * k); STK[o + 4] = num(w.phi, 0);
+        STK[o + 5] = Math.cos(dir); STK[o + 6] = Math.sin(dir); STK[o + 7] = k;
+        STORM_INFO.waves.push({ length: L, amplitude: STK[o + 2], dirX: STK[o + 5], dirZ: STK[o + 6], k, omega: STK[o + 3], speed: STK[o + 3] / k, period: TWO_PI / STK[o + 3] });
+        STORM_INFO.sumAmplitude += STK[o + 2];
+      }
+      nStorm = n;
+      if (n > 0 && cfg.stokes !== false) stormB = 0.5 * STK[7] * STK[2] * STK[2];
+      STORM_INFO.stokes = stormB;
+      STORM_INFO.active = n > 0;
+    }
+    pushStormUniforms();
+  };
+  // masque (0..1) et houle au point : out = { mask, height, eta } (eta = houle sans masque)
+  Water.stormAt = function (x, z, out, t) {
+    out = out || {};
+    if (t === undefined) t = Water.time;
+    if (nStorm > 0) evalStorm(fin(x), fin(z), t, false);
+    else stM = stH = stEta = 0;
+    out.mask = nStorm > 0 ? stM : 0;
+    out.height = nStorm > 0 ? stH : 0;
+    out.eta = nStorm > 0 ? stEta : 0;
+    return out;
+  };
+  // assombrissement de la mer par la météo (0 soleil … 1 tempête) : rendu seulement
+  Water.setStormLook = function (k) {
+    stormLook = TT.clamp(num(k, 0), 0, 1);
+    const U = Water.uniforms;
+    if (U && U.uStormD) U.uStormD.value.x = stormLook;
   };
 
   // ---------------------------------------------------------------------------
@@ -1242,6 +1407,92 @@ ${TURB_GLSL}
   return vec3(fh, g);
 }
 
+// Houle de tempête (niveau 9) : même formule que evalStorm (CPU)
+#define TT_STW ${STORM_MAXW}
+#define TT_NSC ${STORM_NC}
+uniform vec4 uStormK[TT_STW]; // kx, kz, A, phase (relative à uOrigin, modulo 2π)
+uniform vec4 uStormS;         // b (Stokes, composante 0), nombre de composantes, actif (0/1), 0
+uniform vec4 uStormF;         // ox, oz, ax, az
+uniform vec4 uStormN;         // nx, nz, u0, du
+uniform vec4 uStormU;         // a0, a1, b0, b1 (montée / descente le long de u)
+uniform vec4 uStormV;         // v0, v1 (au-dessus de la côte), f0, f1 (extinction au large)
+uniform float uStormC[TT_NSC]; // côte vc(u)
+uniform vec4 uStormD;         // x = assombrissement météo (rendu)
+float ttSsK(float a, float b, float x) {
+  float t = clamp((x - a) / (b - a), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+float ttSsD(float a, float b, float x) {
+  if (x <= a || x >= b) return 0.0;
+  float t = (x - a) / (b - a);
+  return 6.0 * t * (1.0 - t) / (b - a);
+}
+// masque : (M, ∂M/∂x, ∂M/∂z)
+vec3 ttStormMask(vec2 p) {
+  vec2 r = p - uStormF.xy;
+  float u = dot(r, uStormF.zw);
+  float v = dot(r, uStormN.xy);
+  float fi = (u - uStormN.z) / uStormN.w;
+  float slope = 1.0;
+  if (fi < 0.0) {
+    fi = 0.0;
+    slope = 0.0;
+  } else if (fi > float(TT_NSC) - 1.001) {
+    fi = float(TT_NSC) - 1.001;
+    slope = 0.0;
+  }
+  float i0 = floor(fi);
+  float fr = fi - i0;
+  float c0 = 0.0;
+  float c1 = 0.0;
+  for (int i = 0; i < TT_NSC; i++) {
+    float fk = float(i);
+    if (fk == i0) c0 = uStormC[i];
+    if (fk == i0 + 1.0) c1 = uStormC[i];
+  }
+  float vc = mix(c0, c1, fr);
+  float dvc = slope * (c1 - c0) / uStormN.w;
+  float sIn = ttSsK(uStormU.x, uStormU.y, u);
+  float sOut = 1.0 - ttSsK(uStormU.z, uStormU.w, u);
+  float A = sIn * sOut;
+  float dA = ttSsD(uStormU.x, uStormU.y, u) * sOut - sIn * ttSsD(uStormU.z, uStormU.w, u);
+  float w = v - vc;
+  float S = ttSsK(uStormV.x, uStormV.y, w);
+  float dS = ttSsD(uStormV.x, uStormV.y, w);
+  float F = 1.0 - ttSsK(uStormV.z, uStormV.w, v);
+  float dF = -ttSsD(uStormV.z, uStormV.w, v);
+  float dMu = dA * S * F - A * dS * dvc * F;
+  float dMv = A * (dS * F + S * dF);
+  return vec3(A * S * F, dMu * uStormF.zw + dMv * uStormN.xy);
+}
+// houle : (h, ∂h/∂x, ∂h/∂z) au point monde p ; me = (masque, houle non masquée)
+vec3 ttStormEval(vec2 p, out vec2 me) {
+  me = vec2(0.0);
+  if (uStormS.z < 0.5) return vec3(0.0);
+  vec3 m = ttStormMask(p);
+  if (m.x <= 0.0) return vec3(0.0);
+  vec2 lp = p - uOrigin.xz;
+  float eta = 0.0;
+  vec2 ge = vec2(0.0);
+  for (int i = 0; i < TT_STW; i++) {
+    if (float(i) >= uStormS.y) break;
+    vec4 w = uStormK[i];
+    float th = dot(w.xy, lp) + w.w;
+    eta += w.z * cos(th);
+    ge -= w.z * w.xy * sin(th);
+    if (i == 0) {
+      eta += uStormS.x * cos(2.0 * th);
+      ge -= 2.0 * uStormS.x * w.xy * sin(2.0 * th);
+    }
+  }
+  me = vec2(m.x, eta);
+  return vec3(m.x * eta, m.x * ge + eta * m.yz);
+}
+vec3 ttStorm(vec2 p) {
+  vec2 me;
+  return ttStormEval(p, me);
+}
+
 vec3 ttExtrasBase(vec2 p) {
   vec3 acc = vec3(0.0);
   vec3 info;
@@ -1257,6 +1508,7 @@ vec3 ttExtrasBase(vec2 p) {
     if (i >= uWhirlCount) break;
     acc += ttWhirl(uWhirl[i], p);
   }
+  acc += ttStorm(p);
   return acc;
 }
 vec3 ttExtras(vec2 p) {
@@ -1405,6 +1657,34 @@ float ttRipple(vec2 p, float cell, float t, float seed, float px) {
   float v = dot(d, nrm) + 0.1 * cell * x * x;
   float thick = cell * 0.03 * life * (1.0 - x * x);
   return (1.0 - smoothstep(thick - px, thick + px, abs(v))) * smoothstep(0.0, px * 1.5, thick);
+}
+
+// Houle de tempête (niveau 9) : mer assombrie par la météo, chapeaux d'écume sur les crêtes, traînées d'écume
+// poussées par le vent sur le dos des vagues, creux plus sombres. me = (masque, houle non masquée).
+vec3 ttStormColor(vec3 col, vec2 me, vec2 p, float t, float dist, inout float alpha) {
+  float dark = uStormD.x;
+  vec3 stormSea = col * vec3(0.46, 0.56, 0.62) + vec3(0.03, 0.07, 0.09);
+  col = mix(col, stormSea, dark * 0.7);
+  if (me.x > 0.001) {
+    float amp = max(uStormK[0].z + uStormS.x, 1.0);
+    float c = me.y / amp;
+    vec2 d = normalize(uStormK[0].xy);
+    vec2 q = vec2(dot(p, d), dot(p, vec2(-d.y, d.x)));
+    float n1 = ttNoise(q * vec2(0.09, 0.05) + vec2(-t * 0.4, 0.0));
+    float n2 = ttNoise(q * vec2(0.35, 0.12) + vec2(-t * 1.1, t * 0.2));
+    float cap = (c - 0.8) * 6.0 + (n1 - 0.5) * 1.3 + (n2 - 0.5) * 0.6 - smoothstep(150.0, 600.0, dist) * 0.8;
+    float aC = fwidth(cap) * 0.75 + 0.002;
+    float capM = smoothstep(-aC, aC, cap) * smoothstep(0.05, 0.35, me.x);
+    float streak = ttNoise(vec2(q.x * 0.04 - t * 0.25, q.y * 0.9)) * ttNoise(vec2(q.x * 0.11, q.y * 0.35 + 3.1));
+    float aS = fwidth(streak) * 0.75 + 0.002;
+    float stF = smoothstep(0.34 - aS, 0.34 + aS, streak) * smoothstep(-0.5, 0.3, c) * me.x * (1.0 - smoothstep(50.0, 180.0, dist));
+    col *= 1.0 + 0.18 * c * me.x;
+    col = mix(col, vec3(0.86, 0.93, 0.96), stF * 0.65);
+    col = mix(col, C_FOAM, capM);
+    alpha = max(alpha, max(capM, stF * 0.65));
+  }
+  alpha = mix(alpha, 1.0, dark * 0.6);
+  return col;
 }
 
 void main() {
@@ -1587,6 +1867,10 @@ void main() {
     }
   }
 
+  // --- houle de tempête (niveau 9) ---
+  vec2 stMe;
+  grad += ttStormEval(p, stMe).yz;
+
   // --- normale finale ---
   vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
   float ndl = dot(N, SUN_DIR);
@@ -1705,6 +1989,8 @@ void main() {
     alpha = mix(alpha, 0.97, bk);
   }
 
+  col = ttStormColor(col, stMe, p, t, dist, alpha);
+
   // --- brouillard vers l'horizon ---
   float fogF = 1.0 - exp(-pow(dist / 950.0, 2.0));
   col = mix(col, uFogColor, fogF);
@@ -1785,12 +2071,52 @@ void main() {
   function ensureUniforms() {
     if (!Water.uniforms) {
       Water.uniforms = makeUniforms();
+      Object.assign(Water.uniforms, makeStormUniforms());
       pushJumpUniforms();
       pushStaticUniforms();
       pushFallUniforms();
       pushImpactUniforms();
+      pushStormUniforms();
     }
     return Water.uniforms;
+  }
+
+  // Houle de tempête : uniforms (objets partagés avec la teinte sous-marine) et phases relatives à l'origine de la grille
+  function makeStormUniforms() {
+    const k = [];
+    for (let i = 0; i < STORM_MAXW; i++) k.push(new THREE.Vector4());
+    return {
+      uStormK: { value: k },
+      uStormS: { value: new THREE.Vector4() },
+      uStormF: { value: new THREE.Vector4(0, 0, 1, 0) },
+      uStormN: { value: new THREE.Vector4(0, 1, 0, 50) },
+      uStormU: { value: new THREE.Vector4(0, 1, 2, 3) },
+      uStormV: { value: new THREE.Vector4(0, 1, 2, 3) },
+      uStormC: { value: new Array(STORM_NC).fill(0) },
+      uStormD: { value: new THREE.Vector4(stormLook, 0, 0, 0) },
+    };
+  }
+  function pushStormUniforms() {
+    const U = Water.uniforms;
+    if (!U || !U.uStormK) return;
+    U.uStormS.value.set(stormB, nStorm, nStorm > 0 ? 1 : 0, 0);
+    U.uStormD.value.x = stormLook;
+    if (nStorm === 0) return;
+    const ox = Water.mesh ? Water.mesh.position.x : 0;
+    const oz = Water.mesh ? Water.mesh.position.z : 0;
+    const t = Water.time;
+    for (let i = 0; i < STORM_MAXW; i++) {
+      const o = i * 8;
+      let ph = STK[o] * ox + STK[o + 1] * oz + STK[o + 4] - STK[o + 3] * t;
+      ph -= TWO_PI * Math.floor(ph / TWO_PI);
+      U.uStormK.value[i].set(STK[o], STK[o + 1], i < nStorm ? STK[o + 2] : 0, ph);
+    }
+    U.uStormF.value.set(STF[0], STF[1], STF[2], STF[3]);
+    U.uStormN.value.set(STF[4], STF[5], STF[6], STF[7]);
+    U.uStormU.value.set(STF[8], STF[9], STF[10], STF[11]);
+    U.uStormV.value.set(STF[12], STF[13], STF[14], STF[15]);
+    const C = U.uStormC.value;
+    for (let i = 0; i < STORM_NC; i++) C[i] = STC[i];
   }
 
   function pushWaveUniforms() {
@@ -2144,6 +2470,7 @@ void main() {
     if (nImp > 0) retireImpacts();
     if (nImp > 0 || U.uImpCount.value !== 0) pushImpactUniforms();
     pushChopUniforms();
+    pushStormUniforms();
     ensureHook(sceneRef);
     syncUnderwater(camera);
   };
@@ -2245,6 +2572,7 @@ vec3 ttUnderwater(vec3 col) {
       ttUwColor: { value: Water.underwaterColor },
       ttUwParams: { value: new THREE.Vector4(0.3, 0.005, 0.06, 0.9) },
     };
+    for (const k in U) if (k.indexOf('uStorm') === 0) uwUniforms[k] = U[k]; // houle de tempête (noms non renommés)
     return uwUniforms;
   }
 

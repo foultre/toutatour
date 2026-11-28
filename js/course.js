@@ -59,6 +59,10 @@
     { id: 8, name: 'Le monde de Karaoun', subtitle: 'Balade libre, pas de course !', difficulty: 1, swell: 0.55, chop: 0.4, sky: 'day',
       freeRoam: true, alwaysOpen: true, isNew: true,
       aiSkill: [0.3, 0.3, 0.3, 0.3, 0.3], aiAggression: 0.1, itemUseRate: 0 },
+    // 9 : tour de l'île de Ré (re.js + re_life.js) : silhouette réelle, tempête au sud, soleil au nord
+    { id: 9, name: 'Île de Ré', subtitle: 'Le tour de l’île… et sa tempête !', difficulty: 4, swell: 0.75, sky: 'day',
+      re: true, alwaysOpen: true, isNew: true,
+      aiSkill: [0.55, 0.62, 0.68, 0.74, 0.80], aiAggression: 0.55, itemUseRate: 0.7 },
   ];
 
   // Rangées de pickups en travers de la piste
@@ -346,6 +350,16 @@
       control: [[0, 0], [0, -40], [30, -70], [0, -100]],
       jumps: [], gates: [], pads: [], rows: [], offPickups: [], autoOffPickups: 0,
       whirlpools: [], islands: [], autoIslands: 0, farIslands: 0, arches: [], sharks: [], boats: 0,
+    },
+    // ---------------- 9 : Île de Ré (tracé, portes, tremplins, rangées : TT.Re.prepare) ----------------
+    // Départ au large de La Flotte cap à l'est, sens horaire, arrivée devant Saint-Martin. farIslands : −1 = aucune.
+    {
+      re: true, target: 1900, width: 42, seed: 9909, vortexAfter: 60, rampCurv: 0.01,
+      control: [[0, 0], [60, 0]],
+      jumps: [], gates: [], pads: [], rows: [], offPickups: [], autoOffPickups: 0,
+      whirlpools: [], islands: [], autoIslands: 0, farIslands: -1, arches: [], sharks: [],
+      boats: 12, boatInside: 0.25, boatCross: 0.15, boatCircle: 0.35,
+      boatTypes: { cross: ['sailboat', 'catamaran', 'rowboat'], circle: ['sailboat', 'duckPedalo', 'catamaran'], anchor: ['sailboat', 'rowboat', 'catamaran', 'duckPedalo'] },
     },
   ];
 
@@ -1471,6 +1485,9 @@
   // après la caméra (main.js) : décor spatial (fog, lumières, phases), eau de mer masquée dans l'espace
   const _sv = new V3();
   C.postCamera = function (dt, time, camera, racers) {
+    if (reWorld && camera) {
+      try { reWorld.postCamera(dt, time, camera, racers || EMPTY_R); } catch (e) { console.warn('[Course] Re.postCamera', e); }
+    }
     if (!slide || !camera) return;
     slide.update(dt, time, camera);
     const W = TT.Water;
@@ -1541,13 +1558,14 @@
     for (const d of def.jumps) {
       if (C.jumps.length >= MAX_JUMPS) break;
       let s = defS(d);
-      if (maxCurv(s, 15) > 0.004) {
+      const kMax = def.rampCurv || 0.004; // courbure max sous un tremplin (île de Ré : tracé qui suit la côte)
+      if (maxCurv(s, 15) > kMax) {
         let bestS = s, best = Infinity;
         for (let o = -40; o <= 40; o += 2) {
           const k = maxCurv(s + o, 15) + Math.abs(o) * 1e-6;
           if (k < best) { best = k; bestS = s + o; }
         }
-        if (best > 0.004) continue;
+        if (best > kMax) continue;
         s = bestS;
       }
       const len = d.length || 17, wid = d.width || Math.min(16, HALF - 2);
@@ -1970,6 +1988,10 @@
     // --- portique DÉPART devant la grille ---
     const pontoon = object3D(sc('createStartPontoon', isSlide ? 2 * slide.UW : WIDTH), () => fallbacks.pontoon(WIDTH));
     pontoon.position.set(0, isSlide ? slide.yAt(-START_Z) : 0, START_Z);
+    if (C.startYaw) {
+      pontoon.position.set(Math.sin(C.startYaw) * START_Z, 0, Math.cos(C.startYaw) * START_Z);
+      pontoon.rotation.y = C.startYaw;
+    }
     root.add(pontoon);
 
     // --- spots pour sealife : baleine (1) et dauphins (3–5) sur lignes droites ---
@@ -2080,6 +2102,41 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Niveau 9 : île de Ré (TT.Re) — terre solide (berges), obstacles (piles du pont, phares en mer), minimap ;
+  // bateaux jamais sur la terre ni dans la tempête
+  // ---------------------------------------------------------------------------
+  let reWorld = null;
+  const _stA = { mask: 0, height: 0, eta: 0 };
+  C.reWorld = function () { return reWorld; };
+  C.startYaw = 0;
+  function buildRe(scene, root) {
+    if (!TT.Re || !TT.Re.build) return;
+    try { reWorld = TT.Re.build(scene, root, { quality: TT.isTouch && TT.isTouch() ? 'low' : 'high', course: C }); }
+    catch (e) { console.warn('[Course] Re.build', e); reWorld = null; return; }
+    const W = reWorld;
+    if (TT.Physics && TT.Physics.setBanks) TT.Physics.setBanks(W.contact);
+    for (const o of W.obstacles) if (!o.land) C.obstacles.push({ x: o.x, z: o.z, r: o.r });
+    const bad = (x, z, r) => W.landD(x, z) > -(r + 4) || (TT.Water && TT.Water.stormAt ? TT.Water.stormAt(x, z, _stA).mask > 0.12 : false);
+    for (let i = boatRT.length - 1; i >= 0; i--) {
+      const b = boatRT[i];
+      const ext = b.mode === 'circle' ? b.R : b.mode === 'cross' ? b.span : 0;
+      if (!bad(b.bx, b.bz, b.pub.radius + ext)) continue;
+      if (b.obj.group.parent) b.obj.group.parent.remove(b.obj.group);
+      boatRT.splice(i, 1);
+      C.boats.splice(C.boats.indexOf(b.pub), 1);
+    }
+    if (extras) {
+      extras.lands = W.lands;
+      extras.boats = C.boats.map((b) => ({ x: b.position.x, z: b.position.z, r: b.radius, type: b.type }));
+    }
+  }
+  function disposeRe() {
+    if (!reWorld) return;
+    try { reWorld.dispose(); } catch (e) { console.warn('[Course] Re.dispose', e); }
+    reWorld = null;
+  }
+
+  // ---------------------------------------------------------------------------
   // Niveau 8 : monde Karaoun (ou îlot de secours), sans course
   // ---------------------------------------------------------------------------
   let freeWorld = null;
@@ -2186,6 +2243,7 @@
     disposeRiver();
     disposeSlide();
     disposeFree();
+    disposeRe();
     if (C.root) disposeRoot(C.root);
     C.root = null;
     C.built = false;
@@ -2200,8 +2258,10 @@
       return C;
     }
     if (def.slide && TT.Slide) setupSlide(def);
+    if (def.re && TT.Re && TT.Re.prepare) TT.Re.prepare(def);
     buildTrack(def);
-    vortexS = C.finishS + VORTEX_AFTER;
+    C.startYaw = def.re ? Math.atan2(-TX[0], -TZ[0]) : 0; // île de Ré : départ cap à l'est (grille tournée)
+    vortexS = C.finishS + (def.vortexAfter || VORTEX_AFTER);
     C.pointAt(vortexS, C.vortexPosition);
     if (def.river) setupRiver(def);
     else if (TT.Water && TT.Water.setFalls) TT.Water.setFalls([]);
@@ -2217,6 +2277,7 @@
       buildRiverDecor(root);
     }
     if (slide) { slideScene = scene; buildSlideDecor(scene, root, def); }
+    if (def.re) buildRe(scene, root);
     if (scene) scene.add(root);
     C.built = true;
     waterPushed = pushWater();
@@ -2271,6 +2332,10 @@
     }
     const row = i < 3 ? 0 : 1;
     const z = row === 0 ? -16 : -9;
+    if (C.startYaw) { // grille tournée autour de l'origine (île de Ré)
+      const c = Math.cos(C.startYaw), sn = Math.sin(C.startYaw), x = GRID_X[i % 3];
+      return { position: new V3(x * c + z * sn, 0, -x * sn + z * c), yaw: C.startYaw };
+    }
     return { position: new V3(GRID_X[i % 3], slide ? slide.yAt(-z) : 0, z), yaw: 0 };
   };
 
@@ -2577,6 +2642,9 @@
     if (!waterPushed && TT.Water) waterPushed = pushWater();
     dt = dt > 0.1 ? 0.1 : dt > 0 ? dt : 0;
     updateWorld(dt, time, racers);
+    if (reWorld && camera) {
+      try { reWorld.update(dt, time, camera, racers || EMPTY_R); } catch (e) { console.warn('[Course] Re.update', e); }
+    }
     if (river && camera) {
       if (river.rs) {
         try { river.rs.update(dt, time, camera, racers || EMPTY_R); } catch (e) { console.warn('[Course] Riverside.update', e); river.rs = null; }
