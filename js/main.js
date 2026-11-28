@@ -632,6 +632,7 @@
         const r = racers[i], a = aux[i];
         r.isPlayer = false;
         r.ai = null;
+        r.ski.speedScale = 1; // posé par TT.AI (difficulté) : un ski d'IA peut devenir celui du joueur
         r.finished = false;
         r.finishTime = null;
         r.penalty = 0;
@@ -676,6 +677,7 @@
       if (opts.skill == null) opts.skill = 0.55 + 0.1 * k; // 0.55..0.95
       if (opts.aggression == null) opts.aggression = 0.25 + 0.12 * k;
       if (opts.seed == null) opts.seed = 1234 + k * 7919 + raceSeed * 31;
+      opts.rank = k; // rang dans le peloton (difficulté : vitesse de base échelonnée)
       return safe('AI.Driver', () => new TT.AI.Driver(racer, opts)) || null;
     }
 
@@ -692,7 +694,9 @@
       return !!(L && L.freeRoam && TT.Course && TT.Course.isFreeRoam && TT.Course.isFreeRoam());
     }
     function levelKey(L, i) {
-      return 'record:' + (L && L.id != null ? L.id : i + 1);
+      // un record par difficulté (Normal garde l'ancienne clé)
+      const d = TT.Difficulty ? TT.Difficulty.get() : 'normal';
+      return 'record:' + (L && L.id != null ? L.id : i + 1) + (d === 'normal' ? '' : ':' + d);
     }
     function readRecord(L, i) {
       const v = TT.store ? TT.store.get(levelKey(L, i), null) : null;
@@ -780,7 +784,7 @@
       let ok = false;
       if (TT.UI && TT.UI.showLevels) {
         try {
-          TT.UI.showLevels(levels, unlocked, recs);
+          TT.UI.showLevels(levels, unlocked, recs, () => levels.map((L, i) => readRecord(L, i)));
           ok = true;
         } catch (e) {
           logErr('UI.showLevels', e);
@@ -854,6 +858,7 @@
     function startRace(idx, lvl) {
       idx = clamp(idx | 0, 0, N - 1);
       playerIndex = idx;
+      if (TT.store && lvl != null) TT.store.set('lastLevel', clamp(lvl | 0, 0, levels.length - 1)); // présélection de l'écran niveaux
       applyLevel(lvl == null ? levelIndex : lvl);
       raceSeed++;
       const token = ++raceToken;

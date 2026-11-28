@@ -1,7 +1,7 @@
 // TOUTATOUR — pilotes IA.
 // TT.AI.Driver : suit une ligne de course personnelle, évite requins / îles / tourbillons / autres skis,
 // va parfois chercher un bonus, se dégage quand il est coincé, file vers le vortex après l'arrivée.
-// TT.AI.rubberBand : ajuste discrètement la vitesse max des IA pour une course serrée.
+// TT.AI.rubberBand : ajuste la vitesse max des IA (ski.speedScale) selon la difficulté (TT.Difficulty) et l'écart au joueur.
 //
 // Conventions : avant = −Z local, droite = +X local ; yaw > 0 = tourne à gauche ;
 // forward monde = (−sin yaw, 0, −cos yaw) ; steer +1 = droite.
@@ -25,7 +25,6 @@
   const NOISE_STEP = 40;     // m entre deux nœuds du bruit de ligne de course
   const NOISE_N = 128;
   const MAX_AVOID_BIAS = 1.4; // rad de biais de cap max pour un évitement
-  const THROTTLE_REF = 1.06; // speedScale qui correspond à plein gaz
 
   // --- temporaires partagés (zéro allocation par frame) ---
   const _fwd = new THREE.Vector3();
@@ -95,14 +94,75 @@
     return h;
   }
 
-  const skillBase = (skill) => 0.86 + 0.12 * skill; // speedScale de base (avant élastique)
+  // ---------------------------------------------------------------------------------------------
+  // Difficulté (Normal / Dur / Très dur). speedScale = multiplicateur poussée / vitesse max du jet ski
+  // (physics.js) ; 1 = le joueur plein gaz. Élastique : devant le joueur → −ahead·smooth(a0, a1, d) ;
+  // derrière → +behind·smooth(b0, b1, −d) ; borné à [lo, hi].
+  const DIFFS = [
+    { id: 'normal', label: 'Normal', color: '#3fbf6a', icon: '🙂' },
+    { id: 'dur', label: 'Dur', color: '#ff8f3a', icon: '💪' },
+    { id: 'tresdur', label: 'Très dur', color: '#e8413c', icon: '🔥' },
+  ];
+  const PARAMS = {
+    normal: {
+      skill: (s) => Math.min(1, s + 0.2), base: (s) => 0.88 + 0.06 * s,
+      ahead: 0.08, a0: 20, a1: 120, behind: 0.1, b0: 10, b1: 70, lo: 0.84, hi: 1.06,
+      brake: 1, wobble: 1, pad: 0, lane: 1, chord: 0, aggr: 0, block: 0,
+    },
+    dur: {
+      skill: (s) => clamp(s + 0.3, 0.8, 1), base: (s) => 0.89 + 0.05 * s,
+      ahead: 0.03, a0: 60, a1: 200, behind: 0.14, b0: 10, b1: 70, lo: 0.92, hi: 1.1,
+      brake: 0.7, wobble: 0, pad: 1, lane: 0.8, chord: 0.15, aggr: 0.15, block: 0,
+    },
+    tresdur: {
+      skill: () => 1, base: (s, k) => 0.98 + 0.015 * k, // peloton échelonné : 0.98 … 1.04
+      ahead: 0, a0: 0, a1: 1, behind: 0.16, b0: 10, b1: 70, lo: 0.98, hi: 1.16,
+      brake: 0.5, wobble: 0, pad: 1, lane: 0.6, chord: 0.3, aggr: 0.3, block: 1,
+    },
+  };
+  const diffId = (v) => {
+    v = String(v || '').toLowerCase().replace(/[\s_-]/g, '').replace('è', 'e');
+    return PARAMS[v] ? v : null;
+  };
+  let curDiff = null;
+  TT.Difficulty = {
+    list: DIFFS,
+    // ?diff=normal|dur|tresdur prioritaire (tests), puis le choix mémorisé, sinon Normal
+    get() {
+      if (curDiff) return curDiff;
+      const m = /[?&]diff=([\w%-]+)/.exec(location.search);
+      curDiff = (m && diffId(decodeURIComponent(m[1]))) || diffId(TT.store && TT.store.get('difficulty', null)) || 'normal';
+      return curDiff;
+    },
+    set(id) {
+      id = diffId(id);
+      if (!id) return this.get();
+      curDiff = id;
+      if (TT.store) TT.store.set('difficulty', id);
+      return id;
+    },
+    info(id) {
+      id = diffId(id) || this.get();
+      for (let i = 0; i < DIFFS.length; i++) if (DIFFS[i].id === id) return DIFFS[i];
+      return DIFFS[0];
+    },
+    params(id) {
+      return PARAMS[diffId(id) || this.get()];
+    },
+  };
 
   class Driver {
     constructor(racer, opts) {
       opts = opts || {};
       this.racer = racer;
-      this.skill = clamp(opts.skill != null ? opts.skill : 0.7, 0, 1);
-      this.aggression = clamp(opts.aggression != null ? opts.aggression : 0.4, 0, 1);
+      // pilote auto des tests (joueur) : référence fixe = bon pilote humain sans bonus (skill 0.95, plein gaz, pas d'élastique)
+      this.ref = !!(racer && racer.isPlayer);
+      const D = (this.diff = this.ref ? null : TT.Difficulty.params());
+      const rank = opts.rank != null ? opts.rank : 2;
+      const sk = clamp(opts.skill != null ? opts.skill : 0.7, 0, 1);
+      this.skill = this.ref ? 0.95 : clamp(D.skill(sk), 0, 1);
+      this.aggression = clamp((opts.aggression != null ? opts.aggression : 0.4) + (D ? D.aggr : 0), 0, 1);
+      this.baseScale = this.ref ? 1 : D.base(this.skill, rank);
       this.seed = opts.seed != null ? opts.seed : hashId(racer && racer.id) * 7919 + 13;
       this._rand = TT.rng(this.seed);
       const r = this._rand;
@@ -111,12 +171,12 @@
       this._noise = new Float32Array(NOISE_N);
       for (let i = 0; i < NOISE_N; i++) this._noise[i] = r() * 2 - 1;
       this.laneBias = (r() * 2 - 1) * 0.2;
-      this.laneAmp = lerp(0.62, 0.42, this.skill);
+      this.laneAmp = lerp(0.62, 0.42, this.skill) * (D ? D.lane : 1);
       this.dodgeSide = r() < 0.5 ? -1 : 1;
       this._ph1 = r() * 6.283;
       this._ph2 = r() * 6.283;
 
-      this.speedScale = skillBase(this.skill); // modifié par TT.AI.rubberBand
+      this.speedScale = this.baseScale; // modifié par TT.AI.rubberBand, appliqué à ski.speedScale
       this.rubber = 0;
 
       this.reset();
@@ -211,6 +271,7 @@
       if (!(dt > 0)) return;
       if (dt > 0.1) dt = 0.1;
       const input = ski.input || (ski.input = { throttle: 0, steer: 0 });
+      ski.speedScale = this.speedScale > 0 ? this.speedScale : 1;
 
       // Après l'entrée dans le vortex : on coupe les gaz.
       if (racer.inVortex) {
@@ -381,6 +442,12 @@
       const slideHW = !riverHW && course.isSlide && course.isSlide() && course.halfWidthAt ? course.halfWidthAt(sAim) : 0;
       const laneW = riverHW > 0 ? Math.max(6, Math.min(riverHW - 12, 32)) : slideHW > 0 ? Math.max(3, slideHW - 5) : halfW;
       let off = this._lane(sAim, laneW) * clamp(1 - curv * 1.5, 0.3, 1);
+      const D = this.diff;
+      // Dur / Très dur : on coupe les virages (corde côté intérieur, + = virage à droite)
+      if (D && D.chord > 0) {
+        const turn = _t0.x * _tA.z - _t0.z * _tA.x;
+        off += clamp(turn * 4, -1, 1) * D.chord * laneW;
+      }
       const maxOff = Math.max(0, laneW - 3);
       off = clamp(off, -maxOff, maxOff);
       let ax = _aim.x - _tA.z * off;
@@ -466,15 +533,18 @@
       this._avoidAll(px, pz, fx, fz, speed, racers, true);
       this.avoidBias *= gateGuard;
 
+      // Très dur : bloque la ligne du joueur juste derrière (léger décalage de la cible, l'évitement reste prioritaire)
+      const blk = D && D.block > 0 && gateGuard === 1 && !riverHW && !slideHW ? D.block * this._block(racers, s, lateral) : 0;
+
       // petite imprécision humaine (faible skill) : dérive lente du cap visé
       const wob =
         (Math.sin(this.time * 0.9 + this._ph1) * 0.6 + Math.sin(this.time * 1.7 + this._ph2) * 0.4) *
-        (1 - skill) *
+        (1 - skill) * (D ? D.wobble : 1) *
         0.14 *
         (gateGuard < 1 ? 0.3 : 1);
 
       const errAim = this._angleTo(px, pz, fx, fz, ax, az);
-      let err = errAim + this.avoidBias + wob;
+      let err = errAim + this.avoidBias + wob + blk;
       if (!(err === err)) err = 0;
       err = wrap(err);
       this.lastErr = err;
@@ -486,8 +556,8 @@
       // --- gaz ---
       const aerr = errAim < 0 ? -errAim : errAim;
       const a0 = lerp(0.35, 0.75, skill);
-      const reduction = lerp(0.55, 0.25, skill);
-      let t = clamp(this.speedScale / THROTTLE_REF, 0.5, 1);
+      const reduction = lerp(0.55, 0.25, skill) * (D ? D.brake : 1);
+      let t = 1; // la vitesse passe par ski.speedScale (élastique) ; ici : freinage en virage, hésitations
       t *= 1 - reduction * smooth(a0, 1.6, aerr);
       // hésitations des pilotes peu expérimentés
       if (this.hesLeft > 0) {
@@ -604,11 +674,13 @@
       }
       const pads = course.boostPads;
       if (pads) {
-        const pPad = 0.25 + 0.5 * this.skill;
+        const D = this.diff;
+        const pPad = D && D.pad ? 1 : 0.25 + 0.5 * this.skill; // Dur / Très dur : tous les pads sur la ligne
+        const padLat = D && D.pad ? 13 : 10;
         for (let i = 0; i < pads.length; i++) {
           const b = pads[i];
           if (!b || !b.position) continue;
-          this._considerTarget(this._padPick, i, b.position, true, pPad, 10, px, pz, fx, fz);
+          this._considerTarget(this._padPick, i, b.position, true, pPad, padLat, px, pz, fx, fz);
         }
       }
     }
@@ -637,6 +709,20 @@
         this._bx = pos.x;
         this._bz = pos.z;
       }
+    }
+
+    // biais de cap (rad) vers la ligne du joueur quand il est 3–22 m derrière, à moins de 7 m de côté (≤ ~0.1 rad)
+    _block(racers, s, lateral) {
+      if (!racers) return 0;
+      for (let i = 0; i < racers.length; i++) {
+        const o = racers[i];
+        if (!o || !o.isPlayer || o.finished || o.inVortex || !o.progress || !isFinite(o.progress.s)) continue;
+        const d = s - o.progress.s;
+        const dl = (o.progress.lateral || 0) - lateral; // + = le joueur est à notre droite
+        if (d < 3 || d > 22 || dl > 7 || dl < -7) return 0;
+        return Math.atan2(clamp(dl, -2.5, 2.5) * smooth(22, 10, d), 25);
+      }
+      return 0;
     }
 
     _avoidAll(px, pz, fx, fz, speed, racers, withOthers) {
@@ -695,7 +781,8 @@
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Élastique : IA loin devant le joueur → un peu plus lentes ; loin derrière → un peu plus rapides.
+  // Élastique selon la difficulté (TT.Difficulty.params()) : IA devant le joueur → un peu plus lentes (Très dur : jamais) ;
+  // IA derrière → plus rapides. speedScale converge doucement vers base + élastique.
   AI.rubberBand = function (racers, player) {
     if (!racers) return;
     const pS = player && player.progress && isFinite(player.progress.s) ? player.progress.s : null;
@@ -703,18 +790,18 @@
     for (let i = 0; i < racers.length; i++) {
       const r = racers[i];
       const ai = r && r.ai;
-      if (!ai || r === player || r.isPlayer) continue;
+      if (!ai || r === player || r.isPlayer || ai.ref) continue;
+      const D = ai.diff || TT.Difficulty.params();
       let rub = 0;
       if (pS !== null && !playerDone && r.progress && isFinite(r.progress.s)) {
         const d = r.progress.s - pS; // + = l'IA est devant le joueur
-        // réglé pour un pilote de 9 ans : course serrée mais gagnable
-        if (d > 0) rub = -0.2 * smooth(5, 60, d);
-        else rub = 0.08 * smooth(10, 80, -d);
+        if (d > 0) rub = D.ahead > 0 ? -D.ahead * smooth(D.a0, D.a1, d) : 0;
+        else rub = D.behind * smooth(D.b0, D.b1, -d);
       }
-      const base = skillBase(typeof ai.skill === 'number' ? ai.skill : 0.7);
-      const target = clamp(base + rub, 0.7, 1.06);
+      const base = typeof ai.baseScale === 'number' ? ai.baseScale : 1;
+      const target = clamp(base + rub, D.lo, D.hi);
       ai.rubber = rub;
-      ai.speedScale = clamp(lerp(typeof ai.speedScale === 'number' ? ai.speedScale : 1, target, 0.04), 0.7, 1.06);
+      ai.speedScale = lerp(typeof ai.speedScale === 'number' ? ai.speedScale : base, target, 0.04);
     }
   };
 

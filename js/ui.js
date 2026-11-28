@@ -550,6 +550,17 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
 @keyframes tt-shake{20%{transform:translateX(-8px)}45%{transform:translateX(8px)}70%{transform:translateX(-5px)}}
 .tt-lv:focus-visible{outline:none;box-shadow:0 0 0 4px #fff,0 0 0 8px var(--ink)}
 .tt-lvl-back{margin-top:2px}
+/* difficulté : 3 pastilles (vert / orange / rouge) */
+.tt-diff{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 10px;pointer-events:auto}
+.tt-diff .lbl{font-weight:800;font-size:clamp(15px,3.4vw,19px);color:#fff8e7;text-shadow:var(--ol-sm);letter-spacing:.04em}
+.tt-diff .tt-chip{--dc:#3fbf6a;min-height:48px;font-size:clamp(16px,3.6vw,20px);padding:2px 16px 5px;gap:6px}
+.tt-diff .tt-chip .em{font-size:1.15em;line-height:1}
+.tt-diff .tt-chip[aria-checked="true"]{background:var(--dc);color:#fff;text-shadow:0 2px 0 rgba(29,26,46,.45);transform:scale(1.07);box-shadow:0 4px 0 var(--ink),0 0 0 3px var(--gold)}
+.tt-diff .tt-chip[aria-checked="false"] .em{filter:grayscale(.6);opacity:.75}
+.tt-dbadge{display:inline-block;margin-left:6px;padding:0 7px 1px;border-radius:99px;background:var(--dc,#3fbf6a);color:#fff;text-shadow:0 1px 0 rgba(29,26,46,.5);letter-spacing:.04em}
+.tt-res-lvl .tt-dbadge{font-size:.9em}
+#tt-ui.free-roam .tt-lvl .tt-dbadge{display:none}
+@media (max-height:430px) and (min-width:560px){.tt-diff{gap:4px 6px}.tt-diff .tt-chip{min-height:38px;font-size:14px;padding:1px 10px 3px}.tt-diff .lbl{font-size:13px}}
 .tt-lv .tt-new{position:absolute;top:-16px;right:12px;z-index:3;padding:1px 11px 3px;font-weight:800;font-size:14px;letter-spacing:.05em;line-height:1.2;white-space:nowrap;color:#fff;text-shadow:var(--ol-sm);
  background:linear-gradient(#ff9d5c,#ff4f6a);border:3px solid var(--ink);border-radius:99px;box-shadow:2px 3px 0 var(--ink);transform:rotate(5deg);animation:tt-newbob .7s ease-in-out infinite alternate;pointer-events:none}
 @keyframes tt-newbob{from{transform:rotate(5deg) scale(1)}to{transform:rotate(-3deg) scale(1.12)}}
@@ -1891,9 +1902,11 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
   function setLevelLabel(l) {
     const H = S.hud;
     const txt = l && l.name ? 'NIVEAU ' + (l.id != null ? l.id + ' · ' : '') + l.name : '';
-    if (txt === H.cache.lvl) return;
-    H.cache.lvl = txt;
+    const key = txt + (TT.Difficulty ? TT.Difficulty.get() : '');
+    if (key === H.cache.lvl) return;
+    H.cache.lvl = key;
     H.lvl.textContent = txt;
+    if (txt) add(H.lvl, diffBadge());
     H.lvl.classList.toggle('on', !!txt);
   }
   function updateRanking(rk) {
@@ -2715,7 +2728,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     box.textContent = '';
     const lv = d.level;
     box.appendChild(h('h1', 'tt-res-title', 'ARRIVÉE !'));
-    if (lv && lv.name) box.appendChild(h('div', 'tt-res-lvl', 'NIVEAU ' + (lv.id != null ? lv.id + ' · ' : '') + lv.name));
+    if (lv && lv.name) box.appendChild(h('div', 'tt-res-lvl', ['NIVEAU ' + (lv.id != null ? lv.id + ' · ' : '') + lv.name, diffBadge()]));
     const skipHint = h('div', 'tt-skip', [icon('skip'), 'Touche pour passer']);
     if (!hasAdj) skipHint.style.display = 'none';
     box.appendChild(skipHint);
@@ -2922,7 +2935,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     foot.style.alignItems = 'center';
     foot.style.flexWrap = 'wrap';
     foot.insertBefore(back, go);
-    scr.appendChild(h('div', 'tt-sel-wrap', [h('h2', 'tt-h2', 'Choisis ton niveau !'), S.lvGrid, S.lvNote, foot]));
+    scr.appendChild(h('div', 'tt-sel-wrap', [h('h2', 'tt-h2', 'Choisis ton niveau !'), buildDiffBar(), S.lvGrid, S.lvNote, foot]));
     S.lvCards = [];
     S.lvSel = 0;
     S.levels = [];
@@ -2930,8 +2943,70 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     S.screens.levels = scr;
     return scr;
   }
-  function showLevels(levels, unlockedCount, records) {
+  // difficulté (TT.Difficulty, ai.js) : clic / tactile, ou touche D pour changer
+  function buildDiffBar() {
+    const bar = h('div', 'tt-diff');
+    bar.setAttribute('role', 'radiogroup');
+    bar.setAttribute('aria-label', 'Difficulté');
+    bar.appendChild(h('span', 'lbl', 'Difficulté :'));
+    S.diffBtns = [];
+    const list = (TT.Difficulty && TT.Difficulty.list) || [];
+    list.forEach((d) => {
+      const b = h('button', 'tt-chip', [h('span', 'em', d.icon), d.label]);
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.style.setProperty('--dc', d.color);
+      b.addEventListener('click', () => setDiff(d.id));
+      b._id = d.id;
+      bar.appendChild(b);
+      S.diffBtns.push(b);
+    });
+    if (!list.length) bar.style.display = 'none';
+    return bar;
+  }
+  function setDiff(id) {
+    if (!TT.Difficulty) return;
+    const prev = TT.Difficulty.get();
+    id = TT.Difficulty.set(id);
+    if (id !== prev) sfx('select');
+    updateDiffBar();
+    // records de la difficulté choisie
+    if (S.lvRecFn) {
+      let recs = null;
+      try {
+        recs = S.lvRecFn();
+      } catch (e) {}
+      if (recs) S.lvRecs.forEach((el, i) => {
+        if (!el) return;
+        const r = recs[i];
+        el.textContent = r == null ? '--:--.-' : fmtTime(r);
+        el.classList.toggle('none', r == null);
+      });
+    }
+  }
+  function cycleDiff(d) {
+    const list = (TT.Difficulty && TT.Difficulty.list) || [];
+    if (!list.length) return;
+    const i = list.findIndex((x) => x.id === TT.Difficulty.get());
+    setDiff(list[(i + d + list.length) % list.length].id);
+  }
+  function updateDiffBar() {
+    const cur = TT.Difficulty ? TT.Difficulty.get() : 'normal';
+    (S.diffBtns || []).forEach((b) => b.setAttribute('aria-checked', b._id === cur ? 'true' : 'false'));
+  }
+  // pastille de difficulté (HUD, résultats)
+  function diffBadge() {
+    if (!TT.Difficulty) return null;
+    const d = TT.Difficulty.info();
+    const b = h('span', 'tt-dbadge', d.icon + ' ' + d.label.toUpperCase());
+    b.style.setProperty('--dc', d.color);
+    return b;
+  }
+  function showLevels(levels, unlockedCount, records, recFn) {
     if (!S.inited) return;
+    S.lvRecFn = typeof recFn === 'function' ? recFn : null;
+    S.lvRecs = [];
+    updateDiffBar();
     S.levels = Array.isArray(levels) && levels.length ? levels : TT.Levels || [];
     S.unlocked = unlockedCount == null ? 1 : clamp(unlockedCount | 0, 1, S.levels.length || 1);
     const g = S.lvGrid;
@@ -2956,7 +3031,9 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
         meta.appendChild(h('span', 'rec none', 'libre'));
       } else {
         meta.appendChild(h('span', null, 'RECORD'));
-        meta.appendChild(h('span', 'rec' + (rec == null ? ' none' : ''), rec == null ? '--:--.-' : fmtTime(rec)));
+        const re = h('span', 'rec' + (rec == null ? ' none' : ''), rec == null ? '--:--.-' : fmtTime(rec));
+        meta.appendChild(re);
+        S.lvRecs[i] = re;
       }
       const no = h('span', 'no', String(L.id != null ? L.id : i + 1));
       if (dino) {
@@ -2990,8 +3067,10 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
       g.appendChild(b);
       S.lvCards.push(b);
     });
-    // par défaut : dernier niveau débloqué par la progression ; on garde le choix précédent s'il reste jouable
-    if (!S.lvKeep || !lvOpen(S.lvSel)) S.lvSel = S.unlocked - 1;
+    // par défaut : dernier niveau joué (mémorisé), sinon le niveau 1
+    const last = store.get('lastLevel', null);
+    if (typeof last === 'number' && lvOpen(last)) S.lvSel = last;
+    else if (!S.lvKeep || !lvOpen(S.lvSel)) S.lvSel = 0;
     updateLevelSel();
     show('levels');
   }
@@ -3200,6 +3279,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
       const cols = Math.max(1, getComputedStyle(S.lvGrid).gridTemplateColumns.split(' ').length);
       if (k === 'ArrowLeft' || k === 'ArrowUp') stepLevel(k === 'ArrowUp' ? -cols : -1);
       else if (k === 'ArrowRight' || k === 'ArrowDown') stepLevel(k === 'ArrowDown' ? cols : 1);
+      else if (k === 'd' && !e.repeat) cycleDiff(1);
       else if (k === 'Enter' && !onBtn) {
         e.preventDefault();
         confirmLevel();
