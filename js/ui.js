@@ -933,7 +933,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     injectFonts();
     const style = document.createElement('style');
     style.id = 'tt-ui-style';
-    style.textContent = buildCSS();
+    style.textContent = buildCSS() + mobileCSS();
     document.head.appendChild(style);
 
     const root = h('div');
@@ -953,6 +953,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     root.appendChild((S.fsHelp = h('div', 'tt-fshelp')));
     S.fsHelp.addEventListener('click', () => S.fsHelp.classList.remove('on'));
     ensureViewportFit();
+    initMobile();
     logFsSituation();
     ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, updateFs));
     document.body.appendChild(root);
@@ -1023,6 +1024,190 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
     } catch (e) {
       console.info('[TOUTATOUR] orientation.lock indisponible');
     }
+  }
+
+  // ---- « plein jeu » : marche partout, y compris sur iPhone (pas d'API plein écran hors vidéo)
+  const SITE_URL = 'https://foultre.github.io/toutatour/';
+  const isStandalone = () => {
+    try {
+      return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+    } catch (e) {
+      return false;
+    }
+  };
+  function initMobile() {
+    const root = S.root;
+    // tests : ?safe=gauche,droite,bas[,haut] simule les safe areas (px)
+    const m = /[?&]safe=([\d.]+),([\d.]+),([\d.]+)(?:,([\d.]+))?/.exec(location.search);
+    if (m) ['--sal', '--sar', '--sab', '--sat'].forEach((k, i) => root.style.setProperty(k, (+m[i + 1] || 0) + 'px'));
+    // appli web sur l'écran d'accueil : déjà en plein écran, pas de bouton ni d'aide
+    if (isStandalone()) root.classList.add('no-fs');
+    const sync = () => syncViewport();
+    window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', () => setTimeout(sync, 250));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', sync);
+    // pas de zoom pincé (Safari iOS) ni de menu sur appui long, sur tous les écrans
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+    document.addEventListener('gesturechange', (e) => e.preventDefault());
+    root.addEventListener('selectstart', (e) => e.preventDefault());
+    syncViewport();
+  }
+  // hauteur réellement visible (barres Safari incluses) + mode compact « téléphone en paysage »
+  function syncViewport() {
+    const vv = window.visualViewport;
+    const hh = vv && vv.scale <= 1.01 ? vv.height : window.innerHeight;
+    if (hh > 0) document.documentElement.style.setProperty('--tt-vh', Math.round(hh) + 'px');
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0); // iOS laisse parfois la page décalée après rotation
+    const low = !!(S.isTouch && !isPortrait() && (window.innerHeight || 0) <= 450);
+    if (low === !!S.lowland) return;
+    S.lowland = low;
+    S.root.classList.toggle('tt-lowland', low);
+    if (S.hud.mmWrap) {
+      placeMinimap();
+      if (MM.data) buildMinimap();
+    }
+  }
+  function setImmersive(on) {
+    S.immersive = !!on;
+    S.root.classList.toggle('tt-immersive', S.immersive);
+    updateFs();
+    syncViewport();
+  }
+  // bascule le mode « plein jeu » ; la petite aide n'apparaît qu'une seule fois
+  function toggleImmersive(sit, helpFor) {
+    setImmersive(!S.immersive);
+    if (!S.immersive || S.fsTipDone || store.get('fsTip', false)) return;
+    S.fsTipDone = true; // mémoire en plus du stockage (bloqué dans certaines iframes)
+    store.set('fsTip', true);
+    showFsTip(sit, helpFor);
+  }
+  function showFsTip(sit, helpFor) {
+    const el = S.fsHelp;
+    if (!el) return;
+    const onSite = location.href.indexOf(SITE_URL) === 0;
+    const link = () => {
+      const a = h('a', null, SITE_URL.replace(/^https:\/\//, '').replace(/\/$/, ''));
+      a.href = SITE_URL;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      return a;
+    };
+    el.textContent = '';
+    el.appendChild(icon('fs'));
+    el.appendChild(h('b', null, 'Mode plein jeu activé !'));
+    if (sit === 'ios') {
+      el.appendChild(h('span', 'tip', onSite
+        ? ['Vrai plein écran : touche Partager puis « Sur l’écran d’accueil », et lance le jeu depuis l’icône.']
+        : ['Vrai plein écran : ouvre ', link(), ' dans Safari, puis Partager → « Sur l’écran d’accueil ».']));
+      el.appendChild(h('span', 'tip2', 'Sinon, dans Safari : bouton « aA » ou « ⋯ » près de l’adresse → « Masquer la barre d’outils ».'));
+    } else if (!onSite) {
+      el.appendChild(h('span', 'tip', ['Vrai plein écran : ouvre ', link(), ' dans le navigateur.']));
+    } else el.appendChild(h('span', 'tip', helpFor ? helpFor(sit) : ''));
+    el.appendChild(h('small', null, 'touche pour fermer'));
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+    clearTimeout(S.fsHelpT);
+    S.fsHelpT = setTimeout(() => el.classList.remove('on'), 15000);
+  }
+
+  // CSS « téléphone en paysage » (#tt-ui.tt-lowland : tactile, hauteur ≤ 450 px) et « plein jeu »
+  function mobileCSS() {
+    const L = '#tt-ui.tt-lowland';
+    return `
+/* ---- mobile : plein jeu, pas de défilement ni de rebond ---- */
+html{height:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%}
+body{position:fixed;left:0;top:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-touch-callout:none}
+#tt-ui{bottom:auto;height:var(--tt-vh,100%)}
+#tt-ui.no-fs .tt-rot-box .tt-btn{display:none}
+#tt-ui.tt-immersive .tt-tp.rec,#tt-ui.tt-immersive .tt-hud-mq,#tt-ui.tt-immersive .tt-title-wrap>.tt-help{display:none}
+.tt-fshelp .out,.tt-rot-box .tt-btn .out{display:none}
+.tt-fshelp .tip{font-weight:600;font-size:15px}
+.tt-fshelp .tip2{font-weight:600;font-size:13px;opacity:.8}
+.tt-fshelp a{color:#1460c8;text-decoration:underline;font-weight:800;pointer-events:auto}
+
+/* ---- téléphone en paysage : HUD compact, zones de pouce dégagées ---- */
+${L}{--tb:62px;--gb:84px;--ib:56px;--sp:70px;--dh:18px;--dh2:13px;--rh:20px;--rf:12px;--mmw:118px;--mmh:70px;
+ --ccw:max(200px,calc(100vw - 2 * (max(var(--sal),var(--sar)) + 214px)))}
+${L} .tt-prog{top:calc(var(--sat) + 5px);height:12px;border-width:2.5px;right:calc(var(--sar) + 36px)}
+${L} .tt-prog-mark{width:16px;height:16px;margin:-8px 0 0 -8px;border-width:2.5px}
+${L} .tt-prog-flag{width:22px;height:22px;right:-30px;top:-6px}
+${L} .tt-timebox{top:calc(var(--sat) + 24px);left:calc(var(--sal) + 8px);gap:4px}
+${L} .tt-tp{gap:6px;padding:3px 8px 3px 3px;border-width:2.5px;border-radius:10px;box-shadow:2px 3px 0 var(--ink)}
+${L} .tt-tp .lbl{font-size:11px;letter-spacing:.08em}
+${L} .tt-tp .lw{flex-direction:row;align-items:center;gap:4px}
+${L} .tt-tp.rec{margin-left:0}
+${L} .tt-tp.rec .lbl{font-size:9px}
+${L} .tt-lcd{border-width:2px;border-radius:6px}
+${L} .tt-adjbadge{font-size:11px}
+${L} .tt-adjfly{font-size:30px}
+${L} .tt-gatepill{margin-left:0;gap:4px;padding:1px 9px 2px 5px;font-size:12px;border-width:2.5px;box-shadow:2px 3px 0 var(--ink)}
+${L} .tt-gatepill .tt-ic{font-size:16px}
+${L} .tt-air{padding:2px 8px 3px;font-size:11px;border-width:2.5px;box-shadow:2px 3px 0 var(--ink)}
+${L} .tt-air .bar{width:70px;height:10px}
+${L} #tt-race>.tt-mm{left:calc(var(--sal) + 38px + var(--tb) * 2);bottom:calc(var(--sab) + 12px);border-width:2.5px;border-radius:8px;box-shadow:2px 3px 0 var(--ink)}
+${L} .tt-hud-mq{top:calc(var(--sat) + 23px)}
+${L} .tt-hud-mq .tt-mq{display:none}
+${L} .tt-lvl{margin-top:0;max-width:var(--ccw);overflow:hidden;text-overflow:ellipsis;font-size:11px;padding:1px 10px 2px}
+${L} .tt-compass{top:calc(var(--sat) + 46px);gap:6px}
+${L} .tt-cchip{font-size:12px;padding:0 8px 1px 2px;border-width:2.5px;box-shadow:2px 3px 0 var(--ink)}
+${L} .tt-cchip .rot{width:22px;height:22px}
+${L} .tt-prompt{top:calc(var(--sat) + 76px);bottom:auto;max-width:var(--ccw);font-size:13px;padding:2px 10px 3px;gap:4px;border-width:2.5px;border-radius:12px;box-shadow:2px 3px 0 var(--ink);flex-wrap:nowrap;white-space:nowrap;overflow:hidden}
+${L} .tt-prompt kbd.tt-key{height:20px;min-width:20px;font-size:11px}
+@media (max-width:719px){${L} .tt-prompt{font-size:11px;padding:2px 8px 3px}}
+${L} .tt-toasts{top:calc(var(--sat) + 124px);gap:6px}
+${L} .tt-toast{max-width:var(--ccw);font-size:16px;padding:3px 12px 5px 8px;border-width:3px;border-radius:16px;box-shadow:3px 4px 0 var(--ink)}
+${L} .tt-toast::after{display:none}
+${L} .tt-toast:not(:last-child){display:none}
+${L} .tt-right{top:calc(var(--sat) + 23px);right:calc(var(--sar) + 8px);gap:5px}
+${L} .tt-btns{order:-1;gap:6px}
+${L} .tt-btns .tt-mini{width:44px;height:44px;border-width:2.5px;box-shadow:0 3px 0 var(--ink)}
+${L} .tt-btns .tt-mini .tt-ic{font-size:21px}
+${L} .tt-rank{width:148px;border-width:2.5px;border-radius:10px;box-shadow:2px 3px 0 var(--ink)}
+${L} .tt-rank-h{font-size:9.5px;padding:1px 0 2px}
+${L} .tt-row{gap:4px;padding:0 5px;border-bottom-width:1.5px}
+${L} .tt-row.cx-hide{display:none}
+${L} .tt-row.cx-me{transform:translateY(calc(var(--rh) * 3))!important}
+${L} .tt-minis{gap:3px}
+${L} .tt-mt{font-size:11px;padding:1px 7px 2px 4px;border-width:2px;box-shadow:1px 2px 0 var(--ink)}
+${L} .tt-mt .tt-ic{font-size:14px}
+${L} .tt-mt:nth-last-child(n+3){display:none}
+${L} .tt-speedo{bottom:calc(var(--sab) + 10px)}
+${L} .tt-boost{font-size:12px;padding:2px 10px 3px;border-width:2.5px}
+${L} .tt-boost .tt-ic{font-size:16px}
+${L} .tt-tbtn{bottom:calc(var(--sab) + 12px);border-width:3px;border-radius:20px;box-shadow:0 5px 0 var(--ink),0 8px 10px rgba(29,26,46,.2)}
+${L} .tt-tl{left:calc(var(--sal) + 14px)}
+${L} .tt-trb{left:calc(var(--sal) + 26px + var(--tb))}
+${L} .tt-gas{right:calc(var(--sar) + 12px);border-radius:50%;font-size:19px;letter-spacing:0}
+${L} .tt-touch .tt-itembtn{--ib:56px;right:calc(var(--sar) + 24px + var(--gb));bottom:calc(var(--sab) + 12px + (var(--gb) - var(--ib)) / 2);font-size:11px}
+${L} .tt-run{width:56px;height:56px;font-size:11px;right:calc(var(--sar) + 34px + var(--gb) + var(--ib));bottom:calc(var(--sab) + 26px)}
+${L} .tt-ctx{left:calc(var(--sal) + 14px);bottom:calc(var(--sab) + 22px + max(var(--tb), var(--mmh)));flex-wrap:wrap;align-content:flex-start;max-height:94px;gap:6px 8px}
+${L} .tt-cbtn{height:44px;font-size:14px;padding:0 10px 2px 7px;gap:5px;border-width:3px;border-radius:14px;box-shadow:0 4px 0 var(--ink)}
+${L} .tt-cbtn .tt-ic{font-size:20px}
+${L} .tt-cw{width:150px;height:150px}
+${L} .tt-cw.go{width:min(330px,var(--ccw))}
+${L} .tt-cn{font-size:96px}
+${L} .tt-cw.go .tt-cn{font-size:44px}
+${L} .tt-cdtitle,${L} .tt-cdtitle.welcome{top:calc(var(--sat) + 100px)}
+/* grands écrans (iPad, ordinateur) : badge NOUVEAU dans l'espacement, accueil sous l'enseigne, boutons contextuels sur 2 lignes max */
+@media (min-width:760px) and (min-height:700px){#tt-ui .tt-lv .tt-new{top:-11px}}
+#tt-ui:not(.tt-lowland) .tt-cdtitle.welcome{top:max(calc(var(--sat) + 150px),22%)}
+#tt-ui:not(.tt-lowland) .tt-ctx{flex-wrap:wrap;align-content:flex-start;max-height:120px}
+${L} .tt-cdtitle .t,${L} .tt-cdtitle.welcome .t{font-size:20px;max-width:var(--ccw)}
+/* écrans : coin son / plein écran, pilotes, niveaux */
+${L} .tt-corner{top:calc(var(--sat) + 6px);gap:6px}
+${L} .tt-corner .tt-mini{width:44px;height:44px}
+${L} .tt-sel-wrap{padding-top:calc(var(--sat) + 6px)}
+${L} .tt-grid{padding-top:12px}
+${L} .tt-lvl-grid{row-gap:10px}
+${L} .tt-lv .tt-new{top:-7px;right:3px;font-size:9px;padding:0 6px 1px;border-width:2px;transform:rotate(3deg);animation:none}
+${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
+@media (min-width:800px){
+ ${L} .tt-lvl-grid{grid-template-columns:repeat(3,1fr);column-gap:8px}
+ ${L} .tt-lvl-grid .tt-lv:last-child:nth-child(odd){grid-column:auto;justify-self:stretch;width:auto}
+ ${L} .tt-lv .nm{font-size:14.5px}
+}
+`;
   }
 
   // overlay « Tourne ton téléphone » (tactile en portrait)
@@ -1183,7 +1368,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
   const fsAvailable = () => !!(fsEl().requestFullscreen || fsEl().webkitRequestFullscreen) && document.fullscreenEnabled !== false;
   const fsActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
   function updateFs() {
-    const on = fsActive();
+    const on = fsActive() || !!S.immersive;
     S.fsBtns.forEach((b) => b.classList.toggle('isfs', on));
   }
   function toggleFullscreen() {
@@ -1194,14 +1379,14 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
       : k === 'blocked'
         ? 'Plein écran bloqué par la page : ouvre le jeu en plein écran depuis le menu de la page.'
         : 'Plein écran indisponible ici : tourne le téléphone en paysage.');
+    if (S.immersive && !fsActive()) return setImmersive(false);
     if (sit !== 'ok') {
       console.info('[TOUTATOUR] plein écran demandé : ' + sit);
-      showFsHelp(helpFor(sit));
-      return;
+      return toggleImmersive(sit, helpFor);
     }
     const fail = (e) => {
       console.info('[TOUTATOUR] plein écran refusé : ' + (e && (e.name || e.message)));
-      showFsHelp(helpFor(inFrame() ? 'blocked' : 'none'));
+      toggleImmersive(inFrame() ? 'blocked' : 'none', helpFor);
     };
     try {
       let r;
@@ -1947,6 +2132,24 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
         }
       }
     }
+    compactRank(rk);
+  }
+  // téléphone en paysage : classement réduit au top 3 + ta place (4 lignes)
+  function compactRank(rk) {
+    const H = S.hud;
+    let me = -1;
+    for (let i = 0; i < rk.length; i++) if (rk[i].isPlayer) me = i;
+    const key = (S.lowland ? 1 : 0) + ':' + me + ':' + H.rowKey;
+    if (key === H.cxKey) return;
+    H.cxKey = key;
+    rk.forEach((r, i) => {
+      const row = H.rowMap && H.rowMap[r.name];
+      if (!row) return;
+      const show = !S.lowland || i < 3 || i === me || (me < 3 && i === 3);
+      row.el.classList.toggle('cx-hide', !show);
+      row.el.classList.toggle('cx-me', !!S.lowland && i === me && me > 3);
+    });
+    H.rankList.style.height = 'calc(var(--rh) * ' + (S.lowland ? Math.min(4, rk.length) : Math.max(rk.length, 1)) + ')';
   }
   function rebuildRows(rk, key) {
     const H = S.hud;
@@ -2126,7 +2329,7 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
   function placeMinimap() {
     const H = S.hud;
     if (!H.mmWrap) return;
-    const compact = S.isTouch || window.matchMedia('(max-width:700px), (max-height:520px)').matches;
+    const compact = !S.lowland && (S.isTouch || window.matchMedia('(max-width:700px), (max-height:520px)').matches);
     if (compact && H.mmWrap.parentNode !== H.timebox) H.timebox.appendChild(H.mmWrap);
     else if (!compact && H.mmWrap.parentNode !== S.screens.race) S.screens.race.appendChild(H.mmWrap);
   }
