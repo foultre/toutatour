@@ -2115,6 +2115,10 @@
     catch (e) { console.warn('[Course] Re.build', e); reWorld = null; return; }
     const W = reWorld;
     if (TT.Physics && TT.Physics.setBanks) TT.Physics.setBanks(W.contact);
+    // à pied sur l'île (sol, murs) : TT.OnFoot sans créatures
+    if (W.foot && TT.OnFoot && TT.OnFoot.bindWorld) {
+      try { TT.OnFoot.bindWorld(W.foot); } catch (e) { console.warn('[Course] OnFoot.bindWorld', e); }
+    }
     for (const o of W.obstacles) if (!o.land) C.obstacles.push({ x: o.x, z: o.z, r: o.r });
     const bad = (x, z, r) => W.landD(x, z) > -(r + 4) || (TT.Water && TT.Water.stormAt ? TT.Water.stormAt(x, z, _stA).mask > 0.12 : false);
     for (let i = boatRT.length - 1; i >= 0; i--) {
@@ -2132,6 +2136,9 @@
   }
   function disposeRe() {
     if (!reWorld) return;
+    if (TT.OnFoot && TT.OnFoot.unbind) {
+      try { TT.OnFoot.unbind(); } catch (e) { console.warn('[Course] OnFoot.unbind', e); }
+    }
     try { reWorld.dispose(); } catch (e) { console.warn('[Course] Re.dispose', e); }
     reWorld = null;
   }

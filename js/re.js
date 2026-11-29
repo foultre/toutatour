@@ -10,6 +10,7 @@
 //   W.contact(ski, out) / W.landContact(x, z, margin, out)    berges solides (TT.Physics.setBanks)
 //   W.landD(x, z) (distance signée, > 0 sur terre) · W.groundAt(x, z) (hauteur du sol)
 //   W.obstacles [{ x, z, r }] (piles du pont, phares en mer) · W.lands (polygones minimap)
+//   W.foot : monde marchable pour TT.OnFoot (heightAt, waterAt, isLand, normalAt, solids = bâtiments)
 //   W.weatherAt(s) (0 soleil … 1 tempête) · W.update(dt, t, camera, racers) · W.postCamera(dt, t, camera, racers)
 //   W.dispose()
 (function () {
@@ -990,6 +991,9 @@
     group.name = 'TT.Re';
     root.add(group);
     const W = { group, obstacles: [], lands: [], beams: [], spots: {} };
+    // bâtiments pour la marche (disques { x, z, r, top }) : on ne traverse pas les murs
+    const footSolids = [];
+    const solid = (x, z, r, top) => footSolids.push({ x, z, r, top: top == null ? undefined : top });
     const t0 = performance.now();
 
     // --- repère de la houle : axe pointe de Sablanceaux → phare des Baleines, n vers le large sud ---
@@ -1098,6 +1102,7 @@
       const y = groundH(x, z, d) - 0.2;
       houseLists[variant].push(M(x, y, z, 0, yaw, 0, s, s, s));
       houseDiscs.push([x, z, 3.4 * s]);
+      solid(x, z, 2.6 * s);
       return true;
     }
     ZONES.noHouse = [[W.spots.harbour.x, W.spots.harbour.z, 13]];
@@ -1127,6 +1132,7 @@
         const lx = k * 2.6 + 0.5, lz = 0.6;
         const x = hb.x + lx * ca - lz * sa, z = hb.z + lx * sa + lz * ca;
         houseLists[k === 0 ? 1 : 0].push(M(x, Math.max(0.3, groundH(x, z)) - 0.2, z, 0, -hb.ang, 0, 0.55, 0.75, 0.55));
+        solid(x, z, 1.5);
       }
     }
     for (let v = 0; v < 3; v++) {
@@ -1135,22 +1141,41 @@
       group.add(im, io);
     }
 
+    // remparts (murs entre les pointes) et églises (tour + nef) : disques pour la marche
+    function wallDiscs(pts, h, open) {
+      for (let k = 0; k < pts.length; k++) {
+        if (open && open(k)) continue;
+        const a = pts[k], b = pts[(k + 1) % pts.length];
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 1.4));
+        const top = Math.max(0.2, groundH((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) + h; // un saut passe par-dessus
+        for (let i = 0; i <= n; i++) solid(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, 0.95, top);
+      }
+    }
+    function churchDiscs(x, z) {
+      solid(x, z, 2.9);
+      solid(x + 3.6, z, 3.3);
+      solid(x + 7.4, z, 3.3);
+    }
+
     // --- monuments ---
     const monParts = [];
     {
       // Saint-Martin : enceinte de Vauban (étoile), citadelle, église (ruines + clocher), jetées, phare du port
       const rc = ll(46.2010, -1.3678);
-      starWall(monParts, rc[0], rc[1], 34 * K, 7, 2.6, 0.2, 0xd6cab0, (k) => {
+      const wallOpen = (k) => {
         const a = 0.2 + (k / 14) * TAU;
         return Math.sin(a) < -0.55; // ouvert côté mer (le port)
-      });
+      };
+      wallDiscs(starWall(monParts, rc[0], rc[1], 34 * K, 7, 2.6, 0.2, 0xd6cab0, wallOpen), 2.6, wallOpen);
       const cit = ll(46.2049, -1.3561);
       const cy = Math.max(0.4, groundH(cit[0], cit[1]));
-      starWall(monParts, cit[0], cit[1], 12, 4, 3.4, PI / 4, 0xcdbf9f);
+      wallDiscs(starWall(monParts, cit[0], cit[1], 12, 4, 3.4, PI / 4, 0xcdbf9f), 3.4, null);
       for (let k = 0; k < 4; k++) monParts.push({ g: BOX(), c: 0xe8dcc4, m: M(cit[0] + (k % 2 ? 3 : -3), cy + 2, cit[1] + (k < 2 ? 3 : -3), 0, 0.3, 0, 4, 3.4, 2.4) });
+      for (let k = 0; k < 4; k++) solid(cit[0] + (k % 2 ? 3 : -3), cit[1] + (k < 2 ? 3 : -3), 1.9);
       for (let k = 0; k < 4; k++) monParts.push({ g: roofGeo(4.4, 2.8, 1.4), c: 0x8d8a84, m: M(cit[0] + (k % 2 ? 3 : -3), cy + 3.7, cit[1] + (k < 2 ? 3 : -3), 0, 0.3) });
       const ch = ll(46.2036, -1.3668);
       church(monParts, ch[0], ch[1], groundH(ch[0], ch[1]) - 0.3, 15, true);
+      churchDiscs(ch[0], ch[1]);
       const hb = W.spots.harbour;
       // quais du bassin
       const ca = Math.cos(hb.ang), sa = Math.sin(hb.ang);
@@ -1168,12 +1193,15 @@
       // Ars : clocher noir et blanc ; Sainte-Marie, Bois-Plage, La Couarde, Les Portes : églises
       const ars = ll(46.2083, -1.5168);
       arsSpire(monParts, ars[0], ars[1], groundH(ars[0], ars[1]) - 0.3);
+      churchDiscs(ars[0], ars[1]);
       for (const [n, h] of [['Sainte-Marie-de-Ré', 14], ['Le Bois-Plage-en-Ré', 11], ['La Couarde-sur-Mer', 11], ['Les Portes-en-Ré', 10], ['Loix', 10], ['La Flotte', 11], ['Saint-Clément-des-Baleines', 10]]) {
         const c = g(n, 2, -2);
         church(monParts, c[0], c[1], groundH(c[0], c[1]) - 0.3, h, false);
+        churchDiscs(c[0], c[1]);
       }
       // feu du Fier (petit phare blanc à Trousse-Chemise)
       const ff = PL['Feu du Fier'];
+      solid(ff[0], ff[1], 0.7);
       monParts.push({ g: CYL(0.45, 0.6, 4, 8), c: 0xfafafa, m: M(ff[0], groundH(ff[0], ff[1]) + 2, ff[1]) });
       monParts.push({ g: CONE(0.6, 0.8, 8), c: 0xd93a32, m: M(ff[0], groundH(ff[0], ff[1]) + 4.4, ff[1]) });
       // La Rochelle au loin : tours du Vieux-Port (Lanterne, Chaîne, Saint-Nicolas) + grues de La Pallice
@@ -1198,6 +1226,11 @@
     const balY = Math.max(0.5, groundH(bal[0], bal[1]));
     W.beams.push(buildBaleines(group, bal[0], bal[1], balY - 0.4, bal[0] + 9, bal[1] + 7));
     W.obstacles.push({ x: bal[0], z: bal[1], r: 3, kind: 'phare', land: true });
+    // phare, bâtiment des gardiens (en L), vieille tour
+    solid(bal[0], bal[1], 2.9);
+    for (let k = -2; k <= 2; k++) solid(bal[0] + k * 2.9, bal[1] + 6.5, 3.2);
+    for (let k = -1; k <= 1; k++) solid(bal[0] - 6.5, bal[1] + k * 3.6, 3);
+    solid(bal[0] + 9, bal[1] + 7, 3.7);
     for (const [name, bands, h, rr] of [
       ['Phare de Chanchardon', [0xfafafa, 0x22212b, 0xfafafa, 0x22212b], 15, 4.2],
       ['Phare des Baleineaux', [0xbdb8ad, 0xbdb8ad, 0xbdb8ad, 0xd93a32], 19, 4.6],
@@ -1382,6 +1415,22 @@
     W.landD = landD;
     W.groundAt = (x, z) => groundH(x, z);
     W.isLand = (x, z) => landD(x, z) > 0;
+    // marche (TT.OnFoot) : sol = terrain ; « terre » = île ou sable à fleur d'eau (banc, estran) ;
+    // mer calme un peu sous 0 (tout le sable de l'île est « sec » : descente au plus près du jet ski)
+    W.foot = {
+      heightAt: (x, z) => groundH(x, z),
+      waterAt: () => -0.15,
+      isLand: (x, z) => { const d = landD(x, z); return d > 0 || groundH(x, z, d) > -0.12; },
+      normalAt(x, z, out) {
+        const e = 1.2;
+        const gx = (groundH(x + e, z) - groundH(x - e, z)) / (2 * e), gz = (groundH(x, z + e) - groundH(x, z - e)) / (2 * e);
+        const inv = 1 / Math.sqrt(gx * gx + 1 + gz * gz);
+        return (out || new V3()).set(-gx * inv, inv, -gz * inv);
+      },
+      solids: footSolids,
+      // le jet ski reste à 2–3 m du bord (berges) : plage cherchée un peu plus loin, à moins de 4 m (REMONTER)
+      dismountR: [2.3, 2.7, 3.1, 3.5],
+    };
 
     // --- météo ---
     const sky = { dome: scene.getObjectByName('skyDome'), clouds: scene.getObjectByName('clouds') };

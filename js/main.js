@@ -413,6 +413,9 @@
       turnLo: 1.5, turnHi: 0.84, // rad/s à l'arrêt / à la pointe (rayon ≈ 55 m à fond)
       mountR: 3.5, mountDur: 0.85, dismountDur: 0.6,
       callAt: 1, // s de nage avant qu'une tortue géante vienne d'elle-même près du nageur
+      // depuis le jet ski : bouton TORTUE si le bord d'une carapace est à moins de skiR m et le jet ski sous skiV m/s ;
+      // arrêté (< skiCallV) pendant skiCallT s : une tortue vient ; réarmé au-dessus de skiRearmV
+      skiR: 9, skiV: 13, skiCallV: 3, skiCallT: 2, skiRearmV: 8,
     };
     // tortue chevauchée = corps physique du jet ski (TT.Physics.JetSki) avec une coque large et lourde et une propulsion
     // « nageoires » (turtleDrive) qui suit la loi de vitesse TURTLE : vagues, tremplins, vol, atterrissage, boost pads,
@@ -454,6 +457,8 @@
       nearTur: -1, turEdge: 99, target: null, // target = 'ski' | 'turtle' : ce que E ferait maintenant
       ride: { lean: 0, steer: 0, speed: 0, phase: 0 }, wooT: 0, strokeT: 0,
       swimT: 0, called: false, callIdx: -1, // appel automatique d'une tortue géante après TURTLE.callAt s de nage
+      skiTur: -1, skiCallT: 0, skiCalled: false, // jet ski lent près d'une tortue : indice montable ; appel depuis le jet ski arrêté
+      fromSki: false, mDur: 0.85, hop: 0.8, // monture : saut depuis la selle du jet ski (durée / hauteur selon la distance)
       camDist: 4.4, camH: 1.7,
       depth: 0, air: 1, // plongée (K / I) : 0 = surface. Inerte tant que K n'est pas pressé.
       beach: false, // montée depuis le sable : le saut part des pieds, pas de la surface
@@ -692,6 +697,20 @@
     function freeOn() {
       const L = currentLevel();
       return !!(L && L.freeRoam && TT.Course && TT.Course.isFreeRoam && TT.Course.isFreeRoam());
+    }
+    // île de Ré : course avec une terre marchable
+    function reFootOn() {
+      const L = currentLevel(), C = TT.Course;
+      return !!(L && L.re && C && C.reWorld && C.reWorld() && C.reWorld().foot);
+    }
+    // monde où l'on marche (Karaoun ou île de Ré), sinon null
+    function footWorld() {
+      const C = TT.Course;
+      if (freeOn()) return C.world();
+      return reFootOn() ? C.reWorld().foot : null;
+    }
+    function footOn() {
+      return !!(TT.OnFoot && footWorld());
     }
     function levelKey(L, i) {
       // un record par difficulté (Normal garde l'ancienne clé)
@@ -2200,19 +2219,29 @@
       return true;
     }
     function dismountHere() {
-      if (!freeOn() || !TT.OnFoot || swim.mode || !player) return false;
+      if (!footOn() || swim.mode || !player) return false;
       const land = TT.OnFoot.dismountLand(player.ski);
       if (!land) return false;
+      if (!freeOn()) player.ski.velocity.set(0, 0, 0); // île de Ré : le jet ski reste garé au bord
       return enterFoot(land.x, land.z, skiYaw(player));
     }
     function tryBeach() {
-      if (!freeOn() || swim.mode !== 'swim' || swim.depth > 0.2) return;
-      const W = TT.Course && TT.Course.world && TT.Course.world();
+      if (!footOn() || swim.mode !== 'swim' || swim.depth > 0.2) return;
+      const W = footWorld();
       if (!W || !W.isLand || !W.isLand(swim.pos.x, swim.pos.z)) return;
       const h = W.heightAt ? W.heightAt(swim.pos.x, swim.pos.z) : 0;
       const w = W.waterAt ? W.waterAt(swim.pos.x, swim.pos.z) : 0;
       if (w != null && (w - h) >= 0.28) return;
       enterFoot(swim.pos.x, swim.pos.z, swim.yaw);
+    }
+    // île de Ré : le nageur ne passe ni sous l'île ni sous le sable ; arrivé sur la terre, il refait surface (→ plage)
+    function reSwimGuard() {
+      if (!reFootOn()) return;
+      const W = footWorld();
+      const x = swim.pos.x, z = swim.pos.z;
+      if (W.isLand(x, z)) swim.depth = Math.min(swim.depth || 0, 0.18);
+      const floor = W.heightAt(x, z) + 0.3;
+      if (isFinite(floor) && swim.y < floor) swim.y = floor;
     }
     function setRiderRoot(rd, pos, yaw, pitch, tilt) {
       rd.position.copy(pos);
@@ -2340,11 +2369,83 @@
       swim.tSteer = 0;
       swim.mode = 'mount';
       swim.t = 0;
+      swim.fromSki = false;
+      swim.mDur = TURTLE.mountDur;
+      swim.hop = 0.8;
       swim.from.copy(swim.rider.position);
       swim.fromYaw = swim.yaw;
       swim.wooT = 0;
       sfx('swimStroke', 1);
       return true;
+    }
+    // depuis le jet ski (lent, tortue à portée) : le pilote quitte la selle et saute directement sur la carapace.
+    // Le jet ski est abandonné comme pour la nage (il dérive, flèche, remontée habituelle après la descente).
+    function startSkiMount() {
+      const SL = TT.SeaLife;
+      const i = swim.skiTur;
+      if (i < 0 || !canSwim() || !SL || !SL.takeTurtle || !SL.giantTurtleInfo) return false;
+      if (player.ski.state && player.ski.state.airborne) return false;
+      const inf = SL.giantTurtleInfo(i, swim.tInfo, player.ski.position);
+      if (!inf || !SL.takeTurtle(i)) return false;
+      const rd = playerRider(), m = player.model;
+      swim.rider = rd;
+      swim.racer = player;
+      swim.style = rd.userData.swimStyle || player.character.swim || 'crawl';
+      m.updateMatrixWorld(true);
+      rd.getWorldPosition(swim.from);
+      swim.fromYaw = skiYaw(player);
+      swim.yaw = swim.fromYaw;
+      swim.pos.set(swim.from.x, 0, swim.from.z);
+      swim.y = player.ski.position.y;
+      scene.attach(rd); // garde la transformation monde
+      safe('model.setVest', () => m.userData.setVest && m.userData.setVest(false)); // le gilet reste sur la selle
+      swim.tilt.identity();
+      player.ski.boost = 0;
+      swim.swimT = 0;
+      swim.called = false;
+      swim.depth = 0;
+      swim.air = 1;
+      swim.skiTur = -1;
+      swim.skiCalled = true; // pas de nouvel appel avant d'être reparti vite en jet ski
+      swim.tur = i;
+      swim.tPos.set(inf.x, inf.y, inf.z);
+      swim.tYaw = inf.yaw;
+      swim.tSpeed = Math.min(inf.speed || 0, 1.2);
+      swim.tYawRate = 0;
+      swim.tSteer = 0;
+      const dist = Math.hypot(inf.x - swim.from.x, inf.z - swim.from.z);
+      swim.fromSki = true;
+      swim.mDur = clamp(0.75 + dist * 0.07, TURTLE.mountDur, 1.5);
+      swim.hop = 0.9 + dist * 0.1;
+      swim.mode = 'mount';
+      swim.t = 0.3 * swim.mDur; // pas de phase « nageur qui se redresse » : saut direct depuis la selle
+      swim.camP.copy(swim.from);
+      swim.camYaw = swim.fromYaw;
+      swim.wooT = 0;
+      sfx('swimJump');
+      return true;
+    }
+    // jet ski lent près d'une tortue géante libre : swim.skiTur (bouton TORTUE) ; arrêté quelques secondes : une tortue vient
+    function updateSkiTurtle(dt) {
+      swim.skiTur = -1;
+      const SL = TT.SeaLife;
+      if (!SL || !SL.giantTurtleNear || !SL.root || !SL.root.visible || swim.mode || !canSwim()) { swim.skiCallT = 0; return; }
+      const sk = player.ski;
+      if (sk.state && sk.state.airborne) return;
+      const Sld = slideOn() ? TT.Course.slideInfo() : null;
+      if (Sld && (player.progress.s || 0) < Sld.sExit - 6) return; // canal du toboggan : pas ici
+      const v = Math.hypot(sk.velocity.x, sk.velocity.z);
+      if (!Number.isFinite(v)) return;
+      if (v < TURTLE.skiV) swim.skiTur = SL.giantTurtleNear(sk.position, TURTLE.skiR);
+      if (v > TURTLE.skiRearmV) { swim.skiCalled = false; swim.skiCallT = 0; }
+      else if (v < TURTLE.skiCallV && swim.skiTur < 0 && !swim.skiCalled && SL.callTurtle) {
+        swim.skiCallT += dt;
+        if (swim.skiCallT >= TURTLE.skiCallT) {
+          swim.skiCalled = true;
+          swim.skiCallT = 0;
+          SL.callTurtle(true);
+        }
+      } else swim.skiCallT = 0;
     }
     function startDismount() {
       if (swim.mode !== 'turtle') return false;
@@ -2574,6 +2675,7 @@
         else if (swim.air > 1) swim.air = 1;
         if (swim.air <= 0 && swim.depth > 0) swim.depth = Math.max(0, swim.depth - dt * 0.95);
         if (!flowed) swim.y = damp(swim.y, h - 0.04 - swim.depth * 2.4, 9, dt);
+        reSwimGuard();
         sV1.set(swim.pos.x, swim.y, swim.pos.z);
         setRiderRoot(rd, sV1, swim.yaw, 0, swim.tilt);
         pose.phase = swim.phase;
@@ -2602,7 +2704,7 @@
         }
       } else if (swim.mode === 'mount') {
         // monte sur la carapace : se redresse, puis petit saut à califourchon
-        const u = clamp(swim.t / TURTLE.mountDur, 0, 1);
+        const u = clamp(swim.t / (swim.mDur || TURTLE.mountDur), 0, 1);
         const hx = -Math.sin(swim.tYaw), hz = -Math.cos(swim.tYaw);
         swim.tPos.x += hx * swim.tSpeed * dt;
         swim.tPos.z += hz * swim.tSpeed * dt;
@@ -2625,7 +2727,8 @@
           const e = smoothstep(0.3, 1, u);
           turtleSeat(sV2);
           sV1.copy(swim.from).lerp(sV2, e);
-          sV1.y = TT.lerp(waterH(swim.from.x, swim.from.z, swim.from.y) - 0.25, sV2.y, e) + 0.8 * 4 * e * (1 - e);
+          const y0 = swim.fromSki ? swim.from.y : waterH(swim.from.x, swim.from.z, swim.from.y) - 0.25; // selle ou eau
+          sV1.y = TT.lerp(y0, sV2.y, e) + swim.hop * 4 * e * (1 - e);
           rd.position.copy(sV1);
           sQ1.setFromAxisAngle(UP, toYaw);
           sQ2.setFromAxisAngle(UP, swim.tYaw);
@@ -2638,6 +2741,7 @@
           swim.camYaw = toYaw + TT.wrapAngle(swim.tYaw - toYaw) * e;
           if (u >= 1) {
             initTurtleBody();
+            swim.fromSki = false;
             swim.mode = 'turtle';
             swim.t = 0;
             toast('Youpi ! En route sur la tortue !', 'info');
@@ -2854,10 +2958,11 @@
       uiCtx.foot = swim.mode === 'foot';
       uiCtx.canDive = swim.mode === 'swim';
       const nearMount = swim.mode === 'foot' && TT.OnFoot && TT.OnFoot.nearSki(player.ski, FOOT_MOUNT_R);
-      uiCtx.board = (swim.mode === 'swim' && !!swim.target) || swim.mode === 'turtle' || !!nearMount;
-      uiCtx.boardKind = swim.mode === 'turtle' ? 'off' : swim.target === 'turtle' ? 'turtle' : 'ski';
+      const skiTur = !swim.mode && swim.skiTur >= 0 && (racing || after); // jet ski lent près d'une tortue
+      uiCtx.board = (swim.mode === 'swim' && !!swim.target) || swim.mode === 'turtle' || !!nearMount || skiTur;
+      uiCtx.boardKind = swim.mode === 'turtle' ? 'off' : swim.target === 'turtle' || skiTur ? 'turtle' : 'ski';
       uiCtx.swim = (racing || after) && !swim.mode && canSwim();
-      uiCtx.back = racing && !swim.mode && !freeOn() && (gm || off);
+      uiCtx.back = racing && (!swim.mode || (swim.mode === 'foot' && reFootOn())) && !freeOn() && (gm || off);
       let footPrompt = null;
       if (swim.mode === 'foot' && TT.OnFoot) {
         footPrompt = TT.OnFoot.prompt() || 'foot';
@@ -2868,6 +2973,7 @@
         ? (swim.depth > 0.2 ? 'diveHint' : swim.target === 'ski' ? 'board' : swim.target === 'turtle' ? 'turtle' : after ? 'vortex' : 'swimHint')
         : swim.mode === 'turtle' ? (after ? 'turtleVortex' : 'turtleRide')
         : swim.mode ? null
+        : skiTur ? 'turtle'
         : gm ? (player.item ? 'gateItem' : 'gate')
         : off && !freeOn() ? 'course'
         : after && !freeOn() ? 'vortex' : (freeOn() ? 'roam' : null);
@@ -2884,6 +2990,7 @@
         if (swim.target === 'turtle') startMount();
         else startBoard();
       } else if (swim.mode === 'turtle' && (bd || sw)) startDismount();
+      else if (bd && !swim.mode && swim.skiTur >= 0) startSkiMount();
       else if (sw && !swim.mode) { if (!dismountHere()) startSwim(); }
       if (back) doBack(false);
     }
@@ -3058,8 +3165,8 @@
       if (SL) keepCamInSlide(SL, camPos, p);
       let minY = waterH(camPos.x, camPos.z, SL ? p.y : undefined) + (sb > 0.5 ? 0.9 : 1.2);
       if (swim.mode === 'swim' && swim.depth > 0.2) minY = waterH(camPos.x, camPos.z, swim.y) - 0.15 - swim.depth * 2.2;
-      else if (swim.mode === 'foot') {
-        const Wg = TT.Course && TT.Course.world && TT.Course.world();
+      else if (swim.mode === 'foot' || (swim.mode === 'swim' && reFootOn())) {
+        const Wg = footWorld();
         if (Wg && Wg.heightAt) minY = Math.max(minY, Wg.heightAt(camPos.x, camPos.z) + 0.85);
       }
       if (camPos.y < minY) {
@@ -3385,6 +3492,7 @@
       syncModels(dt, alpha);
       try {
         updateSwim(dt);
+        if (player) updateSkiTurtle(dt);
       } catch (e) {
         logErr('swim', e);
         forceBoard();
@@ -3529,10 +3637,11 @@
     TT._dbg = {
       racers, renderer, scene, camera, aux, getState: () => state, get player() { return player; }, get raceTime() { return raceTime; },
       get level() { return levelIndex; }, levels, get unlocked() { return unlocked; }, startRace, applyLevel, pause: setPausedState, get paused() { return paused; },
-      swim, startSwim, startBoard, forceBoard, startMount, startDismount, enterFoot, TURTLE, TURTLE_PHYS, get turtleBody() { return tb; },
+      swim, startSwim, startBoard, forceBoard, startMount, startSkiMount, startDismount, enterFoot, TURTLE, TURTLE_PHYS, get turtleBody() { return tb; },
       foot: () => (TT.OnFoot && TT.OnFoot.debug ? TT.OnFoot.debug() : null),
       get berth() { return beachPark; },
       world: () => (TT.Course && TT.Course.world ? TT.Course.world() : null),
+      footWorld, footOn,
       get turtleControl() { return tCtl; }, set turtleControl(v) { tCtl = v || null; }, SWIM, doBack, triggerDip, dip, edge, uiCtx, get worldLimit() { return worldLimit; }, get camUnder() { return camUnder; },
       get camOverride() { return camOverride; }, set camOverride(v) { camOverride = v || null; },
     };

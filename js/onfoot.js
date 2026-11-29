@@ -825,6 +825,13 @@
     }
   }
 
+  // Monde marchable sans créatures ni repas (île de Ré) : seulement le sol, l'eau et les murs.
+  function bindWorld(W) {
+    unbind();
+    world = W || null;
+    ensureGrids(world);
+  }
+
   function begin(rd, px, pz, pyaw) {
     rider = rd;
     active = !!rd;
@@ -1161,14 +1168,19 @@
     if (!world || !ski || !ski.position) return null;
     const sx = ski.position.x, sz = ski.position.z;
     let best = null, bh = -1e9;
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * TAU;
-      const px = sx + Math.cos(a) * 2.3, pz = sz + Math.sin(a) * 2.3;
-      if (world.isLand && !world.isLand(px, pz)) continue;
-      const h = world.heightAt ? world.heightAt(px, pz) : 0;
-      const w = world.waterAt ? world.waterAt(px, pz) : 0;
-      if (w != null && h < w + 0.15) continue;
-      if (h > bh) { bh = h; best = { x: px, z: pz, h: h }; }
+    // world.dismountR : rayons essayés dans l'ordre (le plus proche d'abord) ; défaut 2,3 m
+    const radii = world.dismountR || [2.3];
+    for (let r = 0; r < radii.length && !best; r++) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TAU;
+        const px = sx + Math.cos(a) * radii[r], pz = sz + Math.sin(a) * radii[r];
+        if (world.isLand && !world.isLand(px, pz)) continue;
+        const h = world.heightAt ? world.heightAt(px, pz) : 0;
+        const w = world.waterAt ? world.waterAt(px, pz) : 0;
+        if (w != null && h < w + 0.15) continue;
+        if (world.dismountR) { const q = pushSolids(px, pz, h, 0.34); if (q.x !== px || q.z !== pz) continue; } // pas dans un mur
+        if (h > bh) { bh = h; best = { x: px, z: pz, h: h }; }
+      }
     }
     const h0 = world.heightAt ? world.heightAt(sx, sz) : -9;
     const w0 = world.waterAt ? world.waterAt(sx, sz) : 0;
@@ -1193,6 +1205,7 @@
   TT.OnFoot = {
     stubWorld: stubWorld,
     populate: populate,
+    bindWorld: bindWorld,
     placeWelcome: placeWelcome,
     unbind: unbind,
     begin: begin,

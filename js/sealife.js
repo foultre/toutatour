@@ -3148,8 +3148,8 @@ void main() {
   // Tortues géantes. Chacune nage dans le monde (cap lent, 0,6–1,2 m/s).
   // Toutes les ~20–40 s, une tortue déjà loin est posée sur un passage
   // (25–40 m devant, 10–25 m de côté) puis n'écoute plus le joueur.
-  // Couloir interdit : ±6 m sur les 20 m devant le jet ski → plongée et écart doux.
-  // Décor uniquement : aucune collision, aucune lecture de la vitesse pour se coller.
+  // Couloir interdit : ±6 m sur les 20 m devant le jet ski → plongée et écart doux (sauf jet ski lent, < GT_SKI_V :
+  // elles restent, remontent en surface et on peut monter dessus). Contact jet ski : la tortue s'écarte, rien d'autre.
   // ---------------------------------------------------------------------------
   const GT_N = 3;
   const GT_UW = { value: new THREE.Vector4(0.08, 0.0016, 0, 1.35) };
@@ -3171,6 +3171,7 @@ void main() {
         rollT: 0, pose: false, py: 0, pp: 0, pr: 0, air: false, // pose imposée par le corps physique (driveTurtle avec d.y)
         call: 0, callT: 0, cOx: 0, cOz: 0, cSide: 1, wake: 1, // call : 1 = vient vers le nageur, 2 = attend à côté de lui (callTurtle)
         ss: 0, slat: 0, // abscisse / latéral sur le toboggan pendant l'approche (call)
+        up: 0, // 0..1 : remonte à la surface (carapace qui dépasse) près d'un joueur lent
       });
     }
   }
@@ -3186,6 +3187,10 @@ void main() {
   const GT_CALL_WAIT = 45; // s : la tortue appelée reste à côté du nageur
   const GT_CALL_SIDE = 3.4; // m : centre de la tortue à côté du nageur (bord de carapace ≈ 2 m)
   const GT_CALL_FAR = 30; // m : point de départ hors champ quand aucune tortue n'est assez proche
+  const GT_SKI_V = 13; // m/s : jet ski plus lent → les tortues proches ne fuient plus, remontent et se laissent monter
+  const GT_UP_R = 16; // m : rayon (centre) où une tortue remonte à la surface près du joueur lent
+  const GT_UP_TOP = 0.36; // m : haut de carapace au-dessus de l'eau quand elle a fait surface
+  let gtSkiCall = false; // appel lancé depuis le jet ski (arrêté) : survit au mode timide tant que le jet ski reste lent
   const _gtBank = { nx: 0, nz: 0, pen: 0 }, _gtPr = { s: 0, lateral: 0, index: 0, tangent: new THREE.Vector3(), onCourse: true };
 
   function gtRand() {
@@ -3298,6 +3303,7 @@ void main() {
     G.spd0 = G.spd;
     G.ctrl = 0;
     G.call = 0;
+    G.up = 0;
     gtSerial++;
   }
   // fréquence des nageoires sans saut de phase (le shader calcule sin(uTime * om + ph))
@@ -3577,9 +3583,11 @@ void main() {
   // Le nageur attend depuis un moment : une tortue libre vient s'arrêter à côté de lui (à portée de E).
   // Si aucune n'est assez proche, l'une d'elles part d'un point hors champ (derrière la caméra) et nage jusqu'à lui.
   // Sur le toboggan elle part de l'amont et suit la surface du canal (pas de téléport devant la caméra).
+  // fromSki : appel depuis le jet ski arrêté (s'arrête un peu plus loin sur le côté, annulé s'il repart vite).
   // Renvoie l'indice de la tortue appelée, ou −1.
-  function callTurtle() {
+  function callTurtle(fromSki) {
     if (!PL.ok) return -1;
+    gtSkiCall = !!fromSki;
     let best = -1, bd = Infinity;
     for (let i = 0; i < GT_N; i++) {
       const G = gt[i];
@@ -3615,7 +3623,7 @@ void main() {
     }
     // point d'arrêt : un peu devant le nageur (vu de la caméra) et sur le côté d'où elle arrive → bien visible à l'écran ;
     // l'autre côté si celui-ci est dans une île / trop près d'une berge
-    const k = GT_CALL_SIDE * 0.72;
+    const k = GT_CALL_SIDE * 0.72 * (fromSki ? 1.3 : 1);
     let sx = -camFz * k, sz = camFx * k; // droite caméra
     if ((G.x - PL.x) * sx + (G.z - PL.z) * sz < 0) { sx = -sx; sz = -sz; }
     const fx = camFx * k, fz = camFz * k;
@@ -3625,6 +3633,7 @@ void main() {
     return best;
   }
   function cancelTurtleCall() {
+    gtSkiCall = false;
     for (let i = 0; i < GT_N; i++) if (gt[i].call) gt[i].call = 0;
   }
 
@@ -3695,7 +3704,8 @@ void main() {
       const lt = dx * gtRx + dz * gtRz;
       let yawRate = G.turn;
       let dive = 0;
-      if (G.call && gtShy) G.call = 0; // le joueur est remonté sur son jet ski : elle redevient timide
+      // le joueur est remonté sur son jet ski (ou repart vite après l'avoir appelée depuis le jet ski) : elle redevient timide
+      if (G.call && gtShy && (!gtSkiCall || PL.speed > GT_SKI_V + 2)) G.call = 0;
       if (G.call) {
         // appelée par le nageur : nage vers un point à côté de lui, ralentit, puis reste disponible
         const tx = PL.x + G.cOx - G.x, tz = PL.z + G.cOz - G.z;
@@ -3718,7 +3728,8 @@ void main() {
       } else if (G.spd > G.spd0 + 0.01) {
         G.spd = G.spd0 + (G.spd - G.spd0) * Math.exp(-1.2 * dt); // élan après la course / l'appel : ralentit en douceur
       }
-      if (gtShy && along > 0 && along < 20 && lt > -6 && lt < 6) {
+      const slow = !gtShy || PL.speed < GT_SKI_V;
+      if (gtShy && !slow && along > 0 && along < 20 && lt > -6 && lt < 6) {
         const sgn = lt > 0.35 ? 1 : lt < -0.35 ? -1 : G.side;
         const want = Math.atan2(-(gtRx * sgn), -(gtRz * sgn));
         const da = Math.atan2(Math.sin(want - G.yaw), Math.cos(want - G.yaw));
@@ -3732,6 +3743,18 @@ void main() {
       const hx = -Math.sin(G.yaw), hz = -Math.cos(G.yaw);
       G.x += hx * G.spd * dt;
       G.z += hz * G.spd * dt;
+      // joueur lent tout près : elle remonte, carapace hors de l'eau (on la voit, on peut monter dessus)
+      G.up += ((slow && dive < 0.5 && dx * dx + dz * dz < GT_UP_R * GT_UP_R ? 1 : 0) - G.up) * (1 - Math.exp(-1.5 * dt));
+      // contact doux avec le jet ski (tortue pas plongée) : c'est elle qui s'écarte, le jet ski n'est pas freiné
+      if (!PLO.on && G.depth < G.depth0 + 0.6) {
+        const cr = 1.25 * G.scl + 1.3;
+        const cx = G.x - PL.x, cz = G.z - PL.z, c2 = cx * cx + cz * cz;
+        if (c2 < cr * cr) {
+          const c = Math.sqrt(c2);
+          if (c > 0.01) { G.x = PL.x + (cx / c) * cr; G.z = PL.z + (cz / c) * cr; }
+          else { G.x = PL.x + gtRx * cr; G.z = PL.z + gtRz * cr; }
+        }
+      }
 
       for (let k = 0; k < nearIslN; k++) {
         const j = NEAR_ISL[k] * 3;
@@ -3796,12 +3819,13 @@ void main() {
       if (RIVER) surf = W && W.heightAt ? surfR(surf, gBase) : gBase;
       const top = 0.64 * G.scl;
       let y = surf - G.depth + G.breath * 0.62 - flap * 0.03;
-      const rise = G.breath > 0.35 ? 0.48 : 0.18;
+      if (G.up > 0.001) y += (surf + GT_UP_TOP - top - flap * 0.03 - y) * G.up;
+      const rise = Math.max(G.breath > 0.35 ? 0.48 : 0.18, (GT_UP_TOP + 0.03) * G.up);
       if (y + top > surf + rise) y = surf + rise - top;
       const fy = (RIVER ? gBed : floorY(G.x, G.z)) + 0.35;
       if (y < fy) y = fy;
       if (G.age === 0) G.y = y;
-      else G.y += (y - G.y) * (1 - Math.exp(-3.2 * dt));
+      else G.y += (y - G.y) * (1 - Math.exp(-(3.2 + 5 * G.up) * dt)); // en surface : suit mieux la houle (flotte)
 
       G.pitch = 0.05 + G.breath * 0.5 - flap * 0.04;
       G.roll = clamp(-yawRate * 1.05, -0.28, 0.28);
