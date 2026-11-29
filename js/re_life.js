@@ -777,6 +777,8 @@ vec3 reAnimate(vec3 p) {
     const almaChar = (TT.Characters || []).find((c) => c.id === 'alma');
     const almas = [];
     const almaSpots = [];
+    let twin = null;
+    const buddies = []; // petits Eliot qui nagent à côté d'Alma (ils se parlent)
     if (almaChar && TT.Models && TT.Models.createRider) {
       // points le long de la piste, côté terre, dans l'eau peu profonde (soleil surtout, un dans la tempête)
       for (let s = 90; s < course.finishS - 40; s += 70) {
@@ -786,7 +788,7 @@ vec3 reAnimate(vec3 p) {
           const x = Pp.x - T.z * lat, z = Pp.z + T.x * lat;
           if (W.landD(x, z) > -3) continue;
           if ((W.decorPts || []).some((q) => (q[0] - x) ** 2 + (q[1] - z) ** 2 < 64)) continue;
-          almaSpots.push({ x, z, s, yaw: Math.atan2(T.z * side, -T.x * side), w: W.weatherAt(s) });
+          almaSpots.push({ x, z, s, yaw: Math.atan2(T.z * side, -T.x * side), w: W.weatherAt(s), tx: T.x, tz: T.z });
           break;
         }
       }
@@ -798,6 +800,27 @@ vec3 reAnimate(vec3 p) {
         root.add(r);
         almas.push({ m: r, spot: null, t: 0, jump: 0, act: 0 });
       }
+      // une Alma sur trois a une jumelle à côté (elles se parlent : re_talk.js)
+      for (let i = 1; i < almaSpots.length; i += 3) {
+        const sp = almaSpots[i], x = sp.x + sp.tx * 2.6, z = sp.z + sp.tz * 2.6;
+        if (W.landD(x, z) < -3) sp.twin = { x, z };
+      }
+      if (almaSpots.some((sp) => sp.twin)) {
+        const r = TT.Models.createRider(almaChar);
+        r.scale.setScalar(1.3);
+        r.visible = false;
+        if (r.userData.setVest) r.userData.setVest(false);
+        root.add(r);
+        twin = { m: r, spot: null };
+      }
+      // aux autres points (un sur trois), un petit Eliot nage à côté d'Alma
+      for (let i = 2; i < almaSpots.length; i += 3) {
+        const sp = almaSpots[i], x = sp.x - sp.tx * 3, z = sp.z - sp.tz * 3;
+        if (W.landD(x, z) > -2) continue;
+        const o = { x, y: 0, z, yaw: Math.atan2(sp.x - x, sp.z - z), s: 1.05, skin: ELIOT_SKIN, hair: ELIOT_HAIR, bot: ELIOT_TRUNKS[i % ELIOT_TRUNKS.length], top: null, anim: 4, phase: i, speed: 1, style: 0, swim: 0.65, eliot: true };
+        if (D.add(o) >= 0) buddies.push(o);
+      }
+      D.commit();
     }
     const bubbles = [bubbleSprite('Coucou !'), bubbleSprite('Beurk !'), bubbleSprite('Beurk !'), bubbleSprite('Youpi !')];
     for (const b of bubbles) root.add(b);
@@ -882,6 +905,8 @@ vec3 reAnimate(vec3 p) {
       updateAlma(dt, time, cp, racers);
       updateGulls(dt, time, cp, racers, w);
       for (let k = 0; k < bubbles.length; k++) if (bubT[k] > 0) { bubT[k] -= dt; if (bubT[k] <= 0) bubbles[k].visible = false; }
+      // dialogues des figurants (re_talk.js)
+      if (TT.ReTalk && talkOn) { try { TT.ReTalk.update(dt, camera, racers); } catch (e) { talkOn = false; console.warn('[ReLife] ReTalk', e); } }
     }
 
     // surfeurs : attendent la vague en ramant, la prennent sur la face (glissent avec elle), se font rouler, recommencent
@@ -1056,6 +1081,21 @@ vec3 reAnimate(vec3 p) {
         if (d2 < 30 * 30 && !A.said) { A.said = true; say(k === 0 ? 0 : 3, sp.x, y + 2.6, sp.z, 1.8); }
         if (d2 > 60 * 60) A.said = false;
       }
+      // la jumelle : à côté de l'Alma dont le point en a une, saute en décalé
+      if (twin) {
+        let host = null;
+        for (let k = 0; k < almas.length; k++) if (almas[k].spot && almas[k].spot.twin) { host = almas[k]; break; }
+        twin.m.visible = !!host;
+        if (host) {
+          const tw = host.spot.twin, h = TT.Water.heightAt(tw.x, tw.z);
+          const u = (time * 0.7) % 3;
+          const y = h - 0.15 + (u < 1 ? 4 * 1.6 * u * (1 - u) : 0);
+          twin.m.position.set(tw.x, y, tw.z);
+          twin.m.rotation.set(0, Math.atan2(cp.x - tw.x, cp.z - tw.z) + PI, 0);
+          twin.m.userData.setPose({ cheer: u < 1 ? 1 : 0.3 + 0.7 * Math.max(0, Math.sin(time * 5 + 2)), lean: 0.15 * Math.sin(time * 3 + 2) });
+          if (twin.m.userData.updateHair) twin.m.userData.updateHair(dt);
+        }
+      }
     }
 
     // mouettes : tournent au-dessus des plages ensoleillées proches ; de temps en temps, plouf, sur une tête
@@ -1175,16 +1215,24 @@ vec3 reAnimate(vec3 p) {
 
     function postCamera() {}
 
+    // dialogues : figurants parlants (petits Eliot, Alma et sa jumelle) ; hush(k) efface la bulle « Coucou » de l'Alma k
+    let talkOn = !!TT.ReTalk;
+    if (talkOn) {
+      try { TT.ReTalk.attach({ P, swimmers, buddies, almas, twin, hush: (k) => { const b = k === 0 ? 0 : k === 1 ? 3 : -1; if (b >= 0) { bubbles[b].visible = false; bubT[b] = 0; } } }); }
+      catch (e) { talkOn = false; console.warn('[ReLife] ReTalk.attach', e); }
+    }
+
     function dispose() {
       // géométries / matériaux libérés par disposeRoot (course.js) ; on détache le caca du joueur
       if (playerSplat && playerSplat.parent) playerSplat.parent.remove(playerSplat);
+      if (talkOn && TT.ReTalk.detach) { try { TT.ReTalk.detach(); } catch (e) {} }
       for (const b of bubbles) { if (b.material.map) b.material.map.dispose(); }
     }
     L.update = update;
     L.postCamera = postCamera;
     L.dispose = dispose;
     L.stats = () => ({ people: L.people, eliots: L.eliots, dyn: dyn.length, almaSpots: almaSpots.length, gulls: gulls.length, counts: L.counts });
-    L.debug = { P, D, swimmers, gulls, almas, almaSpots, dyn, castles: castleList, beachPeople, hitPlayer, coast };
+    L.debug = { P, D, swimmers, gulls, almas, twin, almaSpots, dyn, castles: castleList, beachPeople, hitPlayer, coast };
     return L;
   };
 })();
