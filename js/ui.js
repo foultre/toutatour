@@ -336,6 +336,11 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
 .tt-tbtn.down{transform:translateY(6px);box-shadow:0 1px 0 var(--ink);background:var(--gold)}
 .tt-tl{left:calc(var(--sal) + 14px)}
 .tt-trb{left:calc(var(--sal) + 14px + var(--tb) + 12px)}
+/* zone de pilotage invisible autour des flèches (bord gauche et bas de l'écran inclus) : c'est elle qui reçoit le doigt,
+   les deux flèches ne sont plus que l'affichage → un appui approximatif tourne quand même, glisser change de côté */
+.tt-steer{position:absolute;left:0;bottom:0;width:calc(var(--sal) + 14px + var(--tb) * 2 + 12px + 30px);height:calc(var(--sab) + 14px + var(--tb) + 10px);
+ pointer-events:auto;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.tt-touch .tt-tl,.tt-touch .tt-trb{pointer-events:none}
 .tt-gas{right:calc(var(--sar) + 16px);width:var(--gb);height:var(--gb);border-radius:50%;background:rgba(111,230,140,.88);flex-direction:column;gap:2px;font-weight:800;font-size:calc(var(--gb) * .27);letter-spacing:.04em;line-height:1}
 .tt-gas small{font-size:.42em;letter-spacing:.06em;opacity:.8}
 .tt-gas.down{background:#2fcf63}
@@ -1686,6 +1691,8 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
     const ib = mkBtn('tt-itembtn', [h('span', 'em', 'OBJET'), h('span', 'ico')], "Utiliser l'objet");
     S.hud.itemBtn = ib;
     S.hud.itemBtnIco = ib.querySelector('.ico');
+    const steer = h('div', 'tt-steer');
+    box.appendChild(steer);
     box.appendChild(bl);
     box.appendChild(br);
     box.appendChild(gas);
@@ -1716,8 +1723,7 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
     S.holds.push(bindHold(S.hud.ctxDive, (v) => (T.dive = v)));
     S.holds.push(bindHold(S.hud.ctxRise, (v) => (T.rise = v)));
     S.holds.push(bindHold(ib, (v) => v && fireUseItem()));
-    S.holds.push(bindHold(bl, (v) => (T.left = v)));
-    S.holds.push(bindHold(br, (v) => (T.right = v)));
+    S.holds.push(bindSteer(steer, bl, br));
     S.holds.push(bindHold(gas, (v) => (T.gas = v)));
     S.holds.push(bindHold(run, (v) => (T.run = v)));
     return box;
@@ -1750,6 +1756,48 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
       release() {
         if (ids.size) {
           ids.clear();
+          refresh();
+        }
+      },
+    };
+  }
+  // gauche / droite : chaque doigt posé dans la zone vaut le côté de la flèche la plus proche (milieu entre les deux),
+  // recalculé quand il glisse (marge de 8 px pour ne pas clignoter sur la frontière)
+  function bindSteer(zone, bl, br) {
+    const side = new Map(); // pointerId → -1 (gauche) | 1 (droite)
+    const refresh = () => {
+      let l = false, r = false;
+      side.forEach((v) => { if (v < 0) l = true; else r = true; });
+      bl.classList.toggle('down', l);
+      br.classList.toggle('down', r);
+      T.left = l;
+      T.right = r;
+    };
+    const pick = (e) => {
+      const a = bl.getBoundingClientRect(), b = br.getBoundingClientRect();
+      const mid = (a.right + b.left) / 2, cur = side.get(e.pointerId);
+      const v = cur === -1 ? (e.clientX > mid + 8 ? 1 : -1) : cur === 1 ? (e.clientX < mid - 8 ? -1 : 1) : e.clientX < mid ? -1 : 1;
+      if (v !== cur) { side.set(e.pointerId, v); refresh(); }
+    };
+    zone.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try {
+        zone.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      pick(e);
+    });
+    zone.addEventListener('pointermove', (e) => { if (side.has(e.pointerId)) pick(e); });
+    const up = (e) => {
+      if (side.delete(e.pointerId)) refresh();
+    };
+    zone.addEventListener('pointerup', up);
+    zone.addEventListener('pointercancel', up);
+    zone.addEventListener('lostpointercapture', up);
+    zone.addEventListener('contextmenu', (e) => e.preventDefault());
+    return {
+      release() {
+        if (side.size) {
+          side.clear();
           refresh();
         }
       },
