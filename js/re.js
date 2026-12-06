@@ -1536,6 +1536,8 @@
       if (SL) { SL.position.y = -6 - 26 * w; SL.updateMatrix(); } // racine en matrixAutoUpdate = false
       // fond marin générique de sealife (sable à −9 m, lagons autour des obstacles) : remplacé par le terrain de l'île
       const SLM = TT.SeaLife && TT.SeaLife.meshes;
+      // sauf les tortues géantes : elles nagent en surface (houle comprise) et on monte dessus → pas de décalage
+      if (SL && SLM && SLM.giant) { SLM.giant.position.y = -SL.position.y; SLM.giant.updateMatrix(); }
       if (SLM) for (const k of SEABED) if (SLM[k]) SLM[k].visible = false;
       if (TT.Birds && TT.Birds.setVisible) TT.Birds.setVisible(w < 0.5);
       // embruns : gerbes au sommet des crêtes proches de la caméra
@@ -1588,6 +1590,7 @@
       if (sky.dome) sky.dome.onBeforeRender = prevDomeHook || function () {};
       if (TT.SeaLife && TT.SeaLife.root) { TT.SeaLife.root.position.y = 0; TT.SeaLife.root.updateMatrix(); }
       const SLM = TT.SeaLife && TT.SeaLife.meshes;
+      if (SLM && SLM.giant) { SLM.giant.position.y = 0; SLM.giant.updateMatrix(); }
       if (SLM) for (const k of SEABED) if (SLM[k]) SLM[k].visible = true;
       if (TT.Birds && TT.Birds.setVisible) TT.Birds.setVisible(true);
       if (W.life && W.life.dispose) { try { W.life.dispose(); } catch (e) {} }
