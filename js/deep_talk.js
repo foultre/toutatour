@@ -149,6 +149,8 @@
   const FIRST = ['Ouaaah ! On roule sous la mer !', 'Un tube sous l\'eau ! Trop génial !', 'Ouaaah ! C\'est tout bleu !'];
   const AGAIN = ['C\'est reparti ! Plouf !', 'Encore un tube ! Youpi !', 'Re-bonjour, les poissons !', 'On replonge !'];
 
+  const GIANT = ['Ouah ! Le tunnel géant !', 'Il est super long, celui-là !', 'Le dernier ! À fond !'];
+
   // mini-dialogues entre deux créatures : [qui commence, qui répond, répliques…]
   const DUOS = [
     ['requin', 'poisson', 'Je fais peur, hein ?', 'Non, tu fais des bulles !'],
@@ -262,6 +264,7 @@
     duck(true);
     return true;
   }
+  const LOC = { i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 };
   function finish() {
     active = 0;
     A.i = B.i = -1;
@@ -454,8 +457,10 @@
       sung = false;
       tNext = Math.max(t + 1.2, Math.min(tNext, t + 3));
       tick = 0;
-      if (tubes === 1 || Math.random() < 0.25) {
-        if (begin([player(tubes === 1 ? draw('first', FIRST) : draw('again', AGAIN))])) { intro = true; return; }
+      const TI = TT.Course && TT.Course.tubeInfo && TT.Course.tubeInfo(), ti = TI && TI.locate(p.x, p.y, p.z, LOC) ? TI.tubes[LOC.tube] : null;
+      const giant = !!ti && ti.len > 700;
+      if (tubes === 1 || giant || Math.random() < 0.25) {
+        if (begin([player(giant ? draw('giant', GIANT) : tubes === 1 ? draw('first', FIRST) : draw('again', AGAIN))])) { intro = true; return; }
       }
     }
     if (active) {

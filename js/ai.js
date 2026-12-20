@@ -799,8 +799,31 @@
   // ---------------------------------------------------------------------------------------------
   // Élastique selon la difficulté (TT.Difficulty.params()) : IA devant le joueur → un peu plus lentes (Très dur : jamais) ;
   // IA derrière → plus rapides. speedScale converge doucement vers base + élastique.
+  // Peloton (niveau 10, tubes) : dans un tube on ne voit que devant soi ; chaque IA vise donc un écart au joueur selon
+  // sa place (m, + = devant) : il y a toujours du monde à voir et à doubler. Sur les derniers 18 %, les écarts visés
+  // reculent de `end` et l'aide s'efface : la victoire reste jouable.
+  const PACK = {
+    normal: { slots: [44, 26, 12, -5, -18], lo: 0.78, hi: 1.16, end: 62 },
+    dur: { slots: [54, 36, 20, 6, -10], lo: 0.84, hi: 1.2, end: 34 },
+    tresdur: { slots: [64, 44, 28, 14, 0], lo: 0.9, hi: 1.24, end: 26 },
+  };
+  function packScale(racers, player, r, base, D, pS) {
+    const K = PACK[TT.Difficulty.get()] || PACK.normal;
+    const s = r.progress.s;
+    let n = 0; // IA devant celle-ci
+    for (let i = 0; i < racers.length; i++) {
+      const q = racers[i];
+      if (q && q !== r && q !== player && q.ai && q.progress && q.progress.s > s) n++;
+    }
+    const fin = TT.Course.finishS || 1e9;
+    const e = smooth(0.82 * fin, 0.97 * fin, pS);
+    const want = K.slots[Math.min(n, K.slots.length - 1)] - K.end * e;
+    const hi = K.hi + (D.hi - K.hi) * e;
+    return clamp(base + (want - (s - pS)) * 0.011, K.lo, hi);
+  }
   AI.rubberBand = function (racers, player) {
     if (!racers) return;
+    const pack = !!(TT.Course && TT.Course.isTube && TT.Course.isTube());
     const pS = player && player.progress && isFinite(player.progress.s) ? player.progress.s : null;
     const playerDone = !!(player && (player.finished || player.inVortex));
     for (let i = 0; i < racers.length; i++) {
@@ -815,7 +838,9 @@
         else rub = D.behind * smooth(D.b0, D.b1, -d);
       }
       const base = typeof ai.baseScale === 'number' ? ai.baseScale : 1;
-      const target = clamp(base + rub, D.lo, D.hi);
+      const target = pack && pS !== null && !playerDone && r.progress && isFinite(r.progress.s)
+        ? packScale(racers, player, r, base, D, pS)
+        : clamp(base + rub, D.lo, D.hi);
       ai.rubber = rub;
       ai.speedScale = lerp(typeof ai.speedScale === 'number' ? ai.speedScale : base, target, 0.04);
     }

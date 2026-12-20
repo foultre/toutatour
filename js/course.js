@@ -67,6 +67,7 @@
     // 10 : haute mer et tunnels transparents sous la mer (tube.js + deep_life.js) ; deep = aucun fond visible, jamais de sable
     { id: 10, name: 'Le Tunnel des Abysses', subtitle: 'Un tube géant sous la mer !', difficulty: 3, swell: 0.85, chop: 0.8, sky: 'day',
       tube: true, deep: true, alwaysOpen: true, isNew: true,
+      recKey: '10b', // parcours rallongé (tunnel géant) : les records de l'ancien tracé, plus court, seraient imbattables
       aiSkill: [0.48, 0.55, 0.61, 0.67, 0.73], aiAggression: 0.45, itemUseRate: 0.6 },
   ];
 
@@ -82,16 +83,15 @@
     { R: 110, a: -50 }, { S: 187 }, { R: 150, a: 55 }, { S: 160 },  // tube 2
     { R: 110, a: 60 }, { S: 187 }, { R: 130, a: 60 }, { S: 160 },   // tube 3
     { R: 110, a: -55 }, { S: 187 }, { R: 160, a: 62 }, { S: 160 },  // tube 4
-    { R: 110, a: -52 }, { S: 187 }, { R: 140, a: 45 }, { S: 350 },  // tube 5, puis ligne droite d'arrivée
+    { R: 110, a: -52 }, { S: 187 },                                // tube 5 : le tunnel géant, quatre virages au fond
+    { R: 140, a: 45 }, { S: 120 }, { R: 200, a: -70 }, { S: 120 }, { R: 180, a: 80 }, { S: 120 }, { R: 200, a: -50 },
+    { S: 210 },                                                    // sortie, 35 m, ARRIVÉE (+ 80 m de FINISH_TAIL)
   ];
   const ABYSS_TUBES = (function () {
-    const out = [], curves = [1, 5, 9, 13, 17], depth = [28, 34, 31, 42, 28], MARGIN = 95; // droite avant / après le virage du tube
-    let s = 0, k = 0;
-    ABYSS_PATH.forEach((g, i) => {
-      const L = g.S != null ? g.S : (g.R * Math.abs(g.a) * PI) / 180;
-      if (i === curves[k]) { out.push({ s0: s - MARGIN, s1: s + L + MARGIN, depth: depth[k] }); k++; }
-      s += L;
-    });
+    const spans = [[1, 1, 28], [5, 5, 34], [9, 9, 31], [13, 13, 42], [17, 23, 55]]; // premier / dernier virage, profondeur
+    const MARGIN = 95, at = [0]; // droite avant / après les virages du tube
+    ABYSS_PATH.forEach((g, i) => { at.push(at[i] + (g.S != null ? g.S : (g.R * Math.abs(g.a) * PI) / 180)); });
+    const out = spans.map((p) => ({ s0: at[p[0]] - MARGIN, s1: at[p[1] + 1] + MARGIN, depth: p[2] }));
     return out;
   })();
 
@@ -390,29 +390,32 @@
     // ---------------- 10 : Le Tunnel des Abysses (haute mer : ni île, ni château, ni arche rocheuse) ----------------
     // exact : les longueurs de path sont en mètres réels (pas de mise à l'échelle), les tubes { s0, s1, depth } sont calés dessus.
     // Chaque tube : ≥ 95 m droits à l'entrée (après 70 m d'entonnoir, droits aussi) et à la sortie, puis 65 m droits (tremplin).
+    // Le dernier est le tunnel géant (~1,3 km) : l'arrivée est 35 m après sa sortie.
     {
       exact: true, target: 0, width: 36, seed: 101010, gateFrac: 0.4, // portes larges : on sort des tubes à pleine vitesse
       path: ABYSS_PATH, tubes: ABYSS_TUBES,
       jumps: [
         // sans pad (sauf le dernier) : on sort du tube à 30 m/s, une impulsion de plus ferait voler jusque dans le virage
         { tubeOut: 0, ds: 40, amp: 1.7 }, { tubeOut: 1, ds: 40, amp: 1.8 },
-        { tubeOut: 2, ds: 40, amp: 1.8 }, { tubeOut: 3, ds: 40, amp: 1.7 }, { tubeOut: 4, ds: 45, amp: 2.2, pad: true },
+        { tubeOut: 2, ds: 40, amp: 1.8 }, { tubeOut: 3, ds: 40, amp: 1.7 },
       ],
       gates: [
         { tubeIn: 1, ds: -84, off: 0 }, { tubeMid: 1, tube: true }, { tubeIn: 2, ds: -84, off: 0 }, { tubeIn: 3, ds: -84, off: 0 },
-        { tubeMid: 3, tube: true }, { tubeIn: 4, ds: -84, off: 0 }, { tubeOut: 4, ds: 110, off: 0 },
+        { tubeMid: 3, tube: true }, { tubeIn: 4, ds: -84, off: 0 }, { tubeMid: 4, du: -230, tube: true }, { tubeMid: 4, du: 260, tube: true },
       ],
       pads: [
         { s: 80, lat: 0 }, { tubeOut: 1, ds: 150, lat: 5 },
         { tubeIn: 0, ds: 24, lat: 0 }, { tubeMid: 0, du: 10, lat: 3 }, { tubeIn: 1, ds: 30, lat: 0 }, { tubeMid: 1, du: 60, lat: -3 },
-        { tubeMid: 2, du: -30, lat: 3 }, { tubeIn: 3, ds: 24, lat: 0 }, { tubeMid: 3, du: 70, lat: 0 }, { tubeMid: 4, du: 0, lat: -3 },
+        { tubeMid: 2, du: -30, lat: 3 }, { tubeIn: 3, ds: 24, lat: 0 }, { tubeMid: 3, du: 70, lat: 0 },
+        { tubeIn: 4, ds: 24, lat: 0 }, { tubeMid: 4, du: -330, lat: -3 }, { tubeMid: 4, du: -60, lat: 3 }, { tubeMid: 4, du: 180, lat: -3 }, { tubeMid: 4, du: 400, lat: 0 },
       ],
       rows: [
         { tubeMid: 0, du: 45, types: ['bonus', 'missile', 'mushroom'] }, { tubeOut: 0, ds: 76, types: ROW_A },
         { tubeMid: 1, du: -50, types: ['mushroom', 'bonus', 'missile'] }, { tubeOut: 1, ds: 78, types: ROW_B },
         { tubeMid: 2, du: 30, types: ['missile', 'bonus', 'mushroom'] }, { tubeOut: 2, ds: 78, types: ROW_C },
         { tubeMid: 3, du: -50, types: ['bonus', 'mushroom', 'bonus'] }, { tubeOut: 3, ds: 78, types: ROW_A },
-        { tubeMid: 4, du: 45, types: ['mushroom', 'bonus', 'missile'] },
+        { tubeMid: 4, du: -400, types: ['mushroom', 'bonus', 'missile'] }, { tubeMid: 4, du: -150, types: ['bonus', 'mushroom', 'bonus'] },
+        { tubeMid: 4, du: 90, types: ['missile', 'bonus', 'mushroom'] }, { tubeMid: 4, du: 330, types: ['mushroom', 'missile', 'bonus'] },
       ],
       offPickups: [{ tubeOut: 0, ds: 95, lat: 34, type: 'bonus' }, { tubeOut: 2, ds: 105, lat: 36, type: 'bonus' }], autoOffPickups: 0,
       whirlpools: [{ tubeOut: 1, ds: 112, lat: -50, radius: 17, depth: 2.2 }, { tubeOut: 3, ds: 105, lat: -46, radius: 15, depth: 2.0 }],
@@ -421,7 +424,6 @@
         { tubeOut: 0, ds: 108, lat: -20, type: 'ellipse', a: 18, b: 8, rot: 0.4, speed: 4.8 },
         { tubeOut: 1, ds: 126, lat: 18, type: 'eight', a: 18, b: 12, rot: 0, speed: 5 },
         { tubeOut: 2, ds: 120, lat: -19, type: 'ellipse', a: 18, b: 8, rot: -0.3, speed: 5.2 },
-        { tubeOut: 4, ds: 90, lat: 20, type: 'eight', a: 18, b: 12, rot: 0.3, speed: 5 },
       ],
       boats: 9, boatInside: 0.2, boatCross: 0.1, boatCircle: 0.35,
       boatTypes: { cross: ['sailboat', 'catamaran'], circle: ['sailboat', 'catamaran', 'duckPedalo'], anchor: ['sailboat', 'catamaran', 'pirateRaft', 'flamingo'] },

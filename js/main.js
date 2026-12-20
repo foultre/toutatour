@@ -716,7 +716,7 @@
     function levelKey(L, i) {
       // un record par difficulté (Normal garde l'ancienne clé)
       const d = TT.Difficulty ? TT.Difficulty.get() : 'normal';
-      return 'record:' + (L && L.id != null ? L.id : i + 1) + (d === 'normal' ? '' : ':' + d);
+      return 'record:' + (L && L.recKey ? L.recKey : L && L.id != null ? L.id : i + 1) + (d === 'normal' ? '' : ':' + d);
     }
     function readRecord(L, i) {
       const v = TT.store ? TT.store.get(levelKey(L, i), null) : null;

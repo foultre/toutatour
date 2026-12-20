@@ -1188,8 +1188,10 @@ void main() { vec3 V = cameraPosition - vW; float d = length(V); V /= d; vec3 N 
     const talkers = [], G = (k) => specOf(k, lo ? 1 : 0).g;
     const minD = (sp, s) => CLEAR + 0.15 + G(sp) * s;
     tubes.forEach((t, ti) => {
-      const show = SHOW[ti % SHOW.length].slice();
-      for (let i = 0; i < (lo ? 3 : 5); i++) show.push(['crest', 0.2 + i * (lo ? 0.27 : 0.15) + rnd() * 0.05, [160, 18, 197, 30, -15][i], (i === 2 || i === 4 ? 22 : 30) + rnd() * 8, { n: lo ? 4 : 6, c: SCHOOLS[(rnd() * 6) | 0], bg: true }]); // bancs d'arrière-plan
+      // tunnel géant : plusieurs mises en scène à la suite (la fête, puis la baleine, la nuit lumineuse, le grand bal…)
+      const parts = Math.max(1, Math.round(t.len / 330)), show = [];
+      for (let j = 0; j < parts; j++) for (const r of SHOW[(ti + j) % SHOW.length]) show.push([r[0], (r[1] + j) / parts, r[2], r[3], r[4]]);
+      for (let j = 0; j < parts; j++) for (let i = 0; i < (lo ? 3 : 5); i++) show.push(['crest', (j + 0.2 + i * (lo ? 0.27 : 0.15) + rnd() * 0.05) / parts, [160, 18, 197, 30, -15][i], (i === 2 || i === 4 ? 22 : 30) + rnd() * 8, { n: lo ? 4 : 6, c: SCHOOLS[(rnd() * 6) | 0], bg: true }]); // bancs d'arrière-plan
       for (const r of show) {
         const kind = r[0], o = r[4] || {}, sp = SPECIES[kind];
         const e = {

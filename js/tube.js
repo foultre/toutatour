@@ -38,8 +38,9 @@
     let lc = D / g - (e1 + e2) / 2;
     if (lc < 0) { lc = 0; g = (2 * D) / (e1 + e2); }
     const L = e1 + lc + e2, flat = len - 2 * L;
-    const waves = flat > 55 ? Math.max(1, Math.round(flat / WAVE_L)) : 0;
-    return { len, D, e1, e2, lc, g, L, flat, waves, A: waves ? WAVE_A : 0 };
+    const long = flat > 400; // tunnel géant : longues bosses, façon montagnes russes
+    const waves = flat > 55 ? Math.max(1, Math.round(flat / (long ? 140 : WAVE_L))) : 0;
+    return { len, D, e1, e2, lc, g, L, flat, waves, A: waves ? (long ? 6 : WAVE_A) : 0 };
   }
   // surface W à la distance u de l'entrée (0..len) ; même formule que le shader de la mer (water.js, ttTubeW) près des bouches
   function profY(p, u) {
@@ -762,22 +763,27 @@ void main() {
     return m;
   }
 
+  // deux enseignes l'une sous l'autre : tunnel ordinaire (haut), tunnel géant (bas)
   function signTexture() {
     const c = document.createElement('canvas');
-    c.width = 1024; c.height = 256;
+    c.width = 1024; c.height = 512;
     const g = c.getContext('2d');
     const rr = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+    for (let w = 0; w < 2; w++) {
+    g.setTransform(1, 0, 0, 1, 0, 256 * w);
+    const txt = w ? 'TUNNEL GÉANT !' : 'TUNNEL DES ABYSSES';
     rr(8, 8, 1008, 240, 70); g.fillStyle = '#1d1a2e'; g.fill();
     rr(22, 22, 980, 212, 58); g.fillStyle = '#ffd23f'; g.fill();
     rr(42, 42, 940, 172, 42);
-    const gr = g.createLinearGradient(0, 42, 0, 214); gr.addColorStop(0, '#1c7fd6'); gr.addColorStop(1, '#0a2f78');
+    const gr = g.createLinearGradient(0, 42, 0, 214); gr.addColorStop(0, w ? '#f0433a' : '#1c7fd6'); gr.addColorStop(1, w ? '#8a1538' : '#0a2f78');
     g.fillStyle = gr; g.fill(); g.lineWidth = 8; g.strokeStyle = '#1d1a2e'; g.stroke();
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    g.font = '900 84px "Arial Rounded MT Bold", "Baloo 2", "Trebuchet MS", sans-serif';
-    g.lineWidth = 20; g.strokeStyle = '#1d1a2e'; g.strokeText('TUNNEL DES ABYSSES', 512, 130, 820);
-    g.fillStyle = '#ffffff'; g.fillText('TUNNEL DES ABYSSES', 512, 130, 820);
+    g.font = (w ? '900 112px' : '900 84px') + '  "Arial Rounded MT Bold", "Baloo 2", "Trebuchet MS", sans-serif';
+    g.lineWidth = 20; g.strokeStyle = '#1d1a2e'; g.strokeText(txt, 512, 130, 820);
+    g.fillStyle = '#ffffff'; g.fillText(txt, 512, 130, 820);
     g.fillStyle = '#9fe9ff';
     for (const b of [[74, 170, 13], [96, 128, 8], [78, 92, 6], [950, 168, 12], [928, 120, 8], [946, 84, 6]]) { g.beginPath(); g.arc(b[0], b[1], b[2], 0, 2 * PI); g.fill(); }
+    }
     const t = new THREE.CanvasTexture(c);
     t.anisotropy = 4;
     return t;
@@ -895,7 +901,7 @@ void main() {
           const c = rgb(BULBS[i % BULBS.length]);
           bulbs.push({ x: p.x, z: p.z, aPos: [p.x - t.z * Math.cos(a) * rr + t.x * sd * 1.45, y, p.z + t.x * Math.cos(a) * rr + t.z * sd * 1.45, 0.62], aColB: [c[0], c[1], c[2], i / nb * 3] });
         }
-        if (!M.exit) signs.push({ p: p.clone(), t: t.clone() });
+        if (!M.exit) signs.push({ p: p.clone(), t: t.clone(), giant: tb.len > 700 });
       }
       // entonnoir : boudins de 3,8 m bout à bout sur les deux bords
       for (const sg of [-1, 1]) {
@@ -984,7 +990,7 @@ void main() {
         for (let i = 0; i <= NX; i++) for (let j = 0; j < 2; j++) {
           const x = (i / NX - 0.5) * 17, y = 15.6 + (j ? 4.25 : 0) - x * x * 0.018, z = 1.2 - x * x * 0.012;
           pos.push(S.p.x - S.t.z * x - S.t.x * z, y, S.p.z + S.t.x * x - S.t.z * z);
-          uv.push(i / NX, j);
+          uv.push(i / NX, (S.giant ? 0 : 0.5) + j * 0.5);
           if (i < NX && !j) { const a = q * (NX + 1) * 2 + i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
         }
       });
