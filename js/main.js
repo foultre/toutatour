@@ -393,7 +393,7 @@
     const widePos = new V3();
     const wideLook = new V3();
     const vCenter = new V3();
-    const chase = { yaw: 0, relX: 0, relZ: 0, vX: 0, vZ: 0, y: 0, vY: 0, lookY: 0, speed: 0, roll: 0, snap: true };
+    const chase = { yaw: 0, relX: 0, relZ: 0, vX: 0, vZ: 0, y: 0, vY: 0, lookY: 0, speed: 0, roll: 0, snap: true, tubeK: 0, wCam: 0, wBody: 0, under: false };
     let camRoll = 0;
     let camOverride = null;
     let fovTarget = 62;
@@ -629,6 +629,7 @@
     }
 
     function resetRacers() {
+      resetTube();
       forceBoard(); // pilote remis sur son jet ski (gilet, cheveux) avant tout replacement
       dip.t = -1;
       airAcc = 0;
@@ -1422,10 +1423,10 @@
           if (A.setEngine) A.setEngine(IDLE_ENGINE);
           if (A.setWater) A.setWater(CALM_WATER);
           if (A.setOpponents) A.setOpponents(EMPTY);
-          if (A.setVolume) A.setVolume('music', 0.35);
+          if (A.setVolume) A.setVolume('music', 0.07);
           else if (A.setMuted) A.setMuted(true);
         } else {
-          if (A.setVolume) A.setVolume('music', 1);
+          if (A.setVolume) A.setVolume('music', 0.2);
           else if (A.setMuted) A.setMuted(userMuted || document.hidden);
         }
       });
@@ -1543,10 +1544,10 @@
           inp.throttle = 0;
           inp.steer = 0;
           r.ski.boost = 0;
-          const v = r.ski.velocity, k = Math.exp(-(swim.mode === 'stop' ? 2.6 : slideOn() ? 3 : 0.7) * FIXED);
+          const v = r.ski.velocity, k = Math.exp(-(swim.mode === 'stop' ? 2.6 : slideOn() || r.ski.state.inTube ? 3 : 0.7) * FIXED);
           v.x *= k;
           v.z *= k;
-          if (slideOn()) v.y *= k; // toboggan : le jet ski vide reste (presque) sur place, retenu par la pente
+          if (slideOn() || r.ski.state.inTube) v.y *= k; // toboggan : le jet ski vide reste (presque) sur place, retenu par la pente
         } else if (r.isPlayer && !(AUTOPILOT && r.ai)) {
           if (state === 'race' && UIin) {
             inp.throttle = clamp(+UIin.throttle || 0, 0, 1);
@@ -1722,7 +1723,7 @@
       const off = r.isPlayer ? 0 : (r.id - (N - 1) / 2) * 1.6;
       tmpP.x += Math.cos(yaw) * off;
       tmpP.z += -Math.sin(yaw) * off;
-      tmpP.y = baseLevelAt(tmpP.x, tmpP.z);
+      tmpP.y = baseLevelAt(tmpP.x, tmpP.z, tubeOn() ? g.position.y : undefined);
       teleport(r, tmpP, yaw);
       aux[r.id].gateMiss = -1;
       aux[r.id].gateMissT = 0;
@@ -1742,6 +1743,35 @@
     }
     const riverOn = () => !!(TT.Course && TT.Course.isRiver && TT.Course.isRiver());
     const slideOn = () => !!(TT.Course && TT.Course.isSlide && TT.Course.isSlide());
+    // tubes sous-marins (niveau 10)
+    const tubeOn = () => !!(TT.Course && TT.Course.isTube && TT.Course.isTube());
+    // canal où se trouve le joueur, pour la tortue géante : toboggan, ou tube s'il est dedans ; sinon null
+    function channelOf() {
+      const C = TT.Course;
+      if (slideOn()) return C.slideInfo();
+      return tubeNow() && C.tubeChannel ? C.tubeChannel(player.progress.s || 0) : null;
+    }
+    const tubeLoc = { i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 };
+    const tubeP = new V3();
+    // hauteur du corps du joueur (jet ski, nageur, tortue)
+    function bodyY() {
+      return swim.mode === 'swim' ? swim.y : swim.mode === 'turtle' || swim.mode === 'mount' ? swim.tPos.y
+        : offSki() && swim.rider ? swim.rider.position.y : player.ski.position.y;
+    }
+    // le joueur est-il dans un tube en ce moment ? (tubeLoc rempli)
+    function tubeNow() {
+      if (!player || !tubeOn() || player.inVortex) return false;
+      const bp = bodyPos() || player.ski.position;
+      tubeP.set(bp.x, bodyY(), bp.z);
+      return TT.Course.inTubeAt(tubeP, tubeLoc);
+    }
+    // parcours sous la mer mais pilote resté au-dessus (entrée du tube contournée) ou sorti du verre
+    function offTube(r) {
+      if (!tubeOn() || !r) return false;
+      const bp = (r.isPlayer && bodyPos()) || r.ski.position;
+      tubeP.set(bp.x, r.isPlayer ? bodyY() : bp.y, bp.z);
+      return TT.Course.offTube(tubeP, r.progress.s || 0);
+    }
     // toboggan : le point est-il tombé du canal (plus de 25 m sous la surface au centre) ?
     function fellOff(r) {
       if (!slideOn()) return false;
@@ -1776,7 +1806,7 @@
       const off = r.isPlayer ? 0 : (r.id - (N - 1) / 2) * 2;
       tmpP.x += Math.cos(yaw) * off;
       tmpP.z += -Math.sin(yaw) * off;
-      tmpP.y = baseLevelAt(tmpP.x, tmpP.z, slideOn() ? tmpP.y : undefined);
+      tmpP.y = baseLevelAt(tmpP.x, tmpP.z, slideOn() || tubeOn() ? tmpP.y : undefined);
       teleport(r, tmpP, yaw);
       if (r.isPlayer) {
         chase.snap = true;
@@ -1790,8 +1820,8 @@
       if (!tb) return false;
       tb.boost = 0;
       tb.setPose(pos, yaw);
-      if (slideOn()) {
-        const SL = TT.Course.slideInfo();
+      if (slideOn() || tubeOn()) {
+        const SL = slideOn() ? TT.Course.slideInfo() : TT.Course.tubeChannel(player.progress.s || 0);
         if (SL && SL.locate && SL.locate(pos.x, pos.z, pos.y, turLoc) && turLoc.s < SL.sExit) {
           const pitch = Math.atan(-Math.sin(yaw) * turLoc.gx - Math.cos(yaw) * turLoc.gz);
           const roll = -Math.atan(Math.cos(yaw) * turLoc.gx - Math.sin(yaw) * turLoc.gz);
@@ -1846,7 +1876,7 @@
       if (C && C.tangentAt) C.tangentAt(s, tmpT);
       else tmpT.set(0, 0, -1);
       const yaw = Math.atan2(-tmpT.x, -tmpT.z);
-      tmpP.y = baseLevelAt(tmpP.x, tmpP.z, slideOn() ? tmpP.y : undefined);
+      tmpP.y = baseLevelAt(tmpP.x, tmpP.z, slideOn() || tubeOn() ? tmpP.y : undefined);
       placeTurtleBody(tmpP, yaw, RESPAWN_SPEED * 0.8);
       toast('Hop, retour sur le parcours !', 'info');
     }
@@ -1895,6 +1925,16 @@
           respawn(r);
           continue;
         }
+        // tube : IA (ou pilote auto) au-dessus du tube au lieu d'être dedans → retour dans le tube ; le joueur a l'invite R
+        if (r.finishTime == null && (!r.isPlayer || (AUTOPILOT && r.ai && !swim.mode)) && offTube(r)) {
+          a.offTubeT = (a.offTubeT || 0) + dt;
+          if (a.offTubeT > 1.2) {
+            a.offTubeT = 0;
+            a.tubeBack = (a.tubeBack || 0) + 1; // tests
+            respawn(r);
+            continue;
+          }
+        } else a.offTubeT = 0;
 
         // portes
         if (r.finishTime == null) {
@@ -2064,6 +2104,7 @@
     function isOffCourse(r) {
       if (riverOn()) return edge.k > 0; // rivière : les berges sont solides, on ne peut pas sortir
       if (slideOn()) return edge.k > 0 || fellOff(r); // toboggan : parois solides
+      if (tubeOn() && offTube(r)) return true; // au-dessus du tube
       return Math.abs(r.progress.lateral || 0) > courseHalf() + 10 || edge.k > 0;
     }
     // touche R (ou Espace sur porte ratée sans objet) : retour à la porte ratée, sinon sur le parcours
@@ -2073,7 +2114,8 @@
       const a = aux[player.id];
       if (fromSpace && a.gateMiss < 0) return false;
       // toboggan : R recentre la tortue chevauchée (le jet ski abandonné reste où il est)
-      if (turtleOn() && slideOn()) {
+      const inTb = tubeNow();
+      if (turtleOn() && (slideOn() || inTb)) {
         if (a.gateMiss >= 0) {
           if (respawnTurtleAtGate(a.gateMiss)) {
             toast('Hop ! Retour à la porte', 'info');
@@ -2104,7 +2146,7 @@
       }
       if (fromSpace) return false;
       // rivière : R remet au milieu de la rivière (dès qu'on s'est un peu écarté, ou coincé contre la berge)
-      const riverBack = (riverOn() || slideOn()) && (Math.abs(player.progress.lateral || 0) > (slideOn() ? 3 : 6) || (player.ski.state.speed || 0) < 2);
+      const riverBack = (riverOn() || slideOn() || inTb) && (Math.abs(player.progress.lateral || 0) > (slideOn() || inTb ? 3 : 6) || (player.ski.state.speed || 0) < 2);
       if (riverBack || isOffCourse(player) || a.stuck > 1 || !player.progress.onCourse) {
         respawn(player);
         a.stuck = 0;
@@ -2258,14 +2300,21 @@
       else out.set(0, 0.5, 0.2);
       return out.applyMatrix4(m.matrixWorld);
     }
+    // côté par lequel on quitte le jet ski ou la tortue : droite (1) ; dans un tube, gauche (−1) si la paroi est à droite
+    function tubeSide(yaw) {
+      if (!tubeNow()) return 1;
+      const right = Math.cos(yaw) * -tubeLoc.tz - Math.sin(yaw) * tubeLoc.tx; // droite du corps · droite du parcours
+      return tubeLoc.lat * right > 0.5 ? -1 : 1;
+    }
     function beginDive() {
       const m = player.model, rd = swim.rider;
       m.updateMatrixWorld(true);
       rd.getWorldPosition(swim.from);
       const yaw = skiYaw(player);
       swim.fromYaw = yaw;
-      swim.toYaw = yaw - Math.PI / 2; // plongeon par la droite du jet ski
-      const rx = Math.cos(yaw), rz = -Math.sin(yaw), fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      const sd = tubeSide(yaw);
+      swim.toYaw = yaw - (Math.PI / 2) * sd; // plongeon par la droite du jet ski (dans un tube : vers le milieu)
+      const rx = Math.cos(yaw) * sd, rz = -Math.sin(yaw) * sd, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
       swim.to.set(swim.from.x + rx * 2.5 + fx * 0.3, 0, swim.from.z + rz * 2.5 + fz * 0.3);
       scene.attach(rd); // garde la transformation monde
       safe('model.setVest', () => m.userData.setVest && m.userData.setVest(false)); // le gilet reste sur la selle
@@ -2432,6 +2481,7 @@
       if (!SL || !SL.giantTurtleNear || !SL.root || !SL.root.visible || swim.mode || !canSwim()) { swim.skiCallT = 0; return; }
       const sk = player.ski;
       if (sk.state && sk.state.airborne) return;
+      if (tubeNow()) { swim.skiCallT = 0; return; } // dans un tube : la tortue ne vient que pour un nageur
       const Sld = slideOn() ? TT.Course.slideInfo() : null;
       if (Sld && (player.progress.s || 0) < Sld.sExit - 6) return; // canal du toboggan : pas ici
       const v = Math.hypot(sk.velocity.x, sk.velocity.z);
@@ -2458,7 +2508,7 @@
       swim.from.copy(swim.rider.position);
       swim.fromYaw = swim.tYaw;
       const sc = (swim.tInfo && swim.tInfo.scl) || 1;
-      const rx = Math.cos(swim.tYaw), rz = -Math.sin(swim.tYaw);
+      const sd = tubeSide(swim.tYaw), rx = Math.cos(swim.tYaw) * sd, rz = -Math.sin(swim.tYaw) * sd;
       swim.to.set(swim.tPos.x + rx * (1.9 * sc + 0.6), 0, swim.tPos.z + rz * (1.9 * sc + 0.6));
       releaseTur(); // elle reprend sa route autonome (cap actuel), sans revenir vers le joueur
       sfx('swimJump');
@@ -2507,8 +2557,8 @@
       tb.boost = 0;
       tb.stun = 0;
       tb.setPose(sV1, swim.tYaw);
-      if (slideOn()) {
-        const SL = TT.Course.slideInfo();
+      if (slideOn() || tubeOn()) {
+        const SL = channelOf();
         if (SL && SL.locate && SL.locate(sV1.x, sV1.z, sV1.y, turLoc) && turLoc.s < SL.sExit) {
           const yaw = swim.tYaw;
           const pitch = Math.atan(-Math.sin(yaw) * turLoc.gx - Math.cos(yaw) * turLoc.gz);
@@ -2529,6 +2579,7 @@
       let m = edge.k > 0 ? Math.max(10, TURTLE.max * (1 - 0.85 * clamp(edge.k, 0, 1))) : TURTLE.max;
       // sur le canal seulement : dans le lac la pointe reste 55 m/s
       if (slideOn() && tb && tb.state.onSlide > 0.2) m = Math.min(m, 45);
+      else if (tubeOn() && tb && tb.state.inTube) m = Math.min(m, 34); // tube étroit, virages sans relevé
       return m;
     }
     // loi des nageoires (appelée par physics.js à chaque pas, u = vitesse avant / eau) : accélération douce puis forte,
@@ -2626,11 +2677,12 @@
         const C = TT.Course, obs = C && C.obstacles;
         if (obs) for (let i = 0; i < obs.length; i++) { const o = obs[i]; if (o && isFinite(o.r)) pushOut(swim.pos, o.x, o.z, o.r + 0.6); }
         // rivière / toboggan : le courant emporte doucement le nageur, la berge (terre, paroi) l'arrête
-        if (C && C.bankContact && (riverOn() || slideOn())) {
+        if (C && C.bankContact && (riverOn() || slideOn() || tubeOn())) {
+          if (tubeOn()) swim.pos.y = swim.y + 0.04;
           if (C.currentAt) {
             swim.pos.y = swim.y;
             C.currentAt(swim.pos, swimPr, sV2);
-            const ck = slideOn() ? 0.35 : 0.5;
+            const ck = slideOn() ? 0.35 : tubeOn() ? 0.12 : 0.5; // tube : courant très léger, on peut rejoindre le jet ski
             swim.pos.x += sV2.x * ck * dt;
             swim.pos.z += sV2.z * ck * dt;
           }
@@ -2910,7 +2962,7 @@
 
     // ------------------------------------------------------------------ caméra sous l'eau (grosse réception)
     function triggerDip(impact, air) {
-      if (dip.t >= 0) return;
+      if (dip.t >= 0 || tubeNow()) return; // dans un tube : pas de caméra sous l'eau
       dip.t = 0;
       dip.last = time;
       dip.count++;
@@ -2929,6 +2981,7 @@
       if (W && typeof W.isCameraUnderwater === 'function') {
         try { uw = !!W.isCameraUnderwater(); } catch (e) { uw = false; }
       } else uw = camera.position.y < waterH(camera.position.x, camera.position.z) - 0.05;
+      if (tubeOn()) uw = updateTubeSound(uw);
       if (uw !== camUnder) {
         camUnder = uw;
         if (uw) sfx('underwater', 0.8);
@@ -2943,6 +2996,56 @@
         }
         if (uwOverlay) uwOverlay.style.display = uw ? 'block' : 'none';
       } else if (uwOverlay) uwOverlay.style.display = 'none';
+    }
+
+    // tube : ambiance sonore propre (TT.Audio.setTube) au lieu du son étouffé ; sons d'entrée et de sortie
+    const tubeS = { k: 0, inside: false, n: 0, hidden: false };
+    function updateTubeSound(uw) {
+      const T = TT.Course.tubeInfo(), live = !!player && (state === 'countdown' || state === 'race');
+      const k = live && T ? T.insideK(camera.position) : 0;
+      const pk = live && T && tubeNow() ? 1 : 0; // le joueur lui-même
+      if (Math.abs(k - tubeS.k) > 0.004 || (k === 0) !== (tubeS.k === 0)) {
+        tubeS.k = k;
+        safe('Audio.setTube', () => TT.Audio && TT.Audio.setTube && TT.Audio.setTube(k));
+      }
+      if (!tubeS.inside && pk && k > 0.02) {
+        tubeS.inside = true;
+        tubeS.n++;
+        sfx('tubeIn');
+        if (tubeS.n === 1 && state === 'race' && !deepTalk) toast('On plonge dans le tube !', 'info');
+      } else if (tubeS.inside && !pk) {
+        tubeS.inside = false;
+        if (live) sfx('tubeOut');
+      }
+      // très profond : le ciel, les nuages et les oiseaux ne se voient plus (et rien ne flotte dans le noir)
+      const hide = live && k > 0.5 && camera.position.y < -9;
+      if (hide !== tubeS.hidden) {
+        tubeS.hidden = hide;
+        if (TT.Birds && TT.Birds.setVisible) TT.Birds.setVisible(!hide);
+      }
+      return uw && k < 0.02;
+    }
+    function resetTube() {
+      if (!tubeS.n && !tubeS.k && !tubeS.hidden) return;
+      if (tubeS.k) safe('Audio.setTube', () => TT.Audio && TT.Audio.setTube && TT.Audio.setTube(0));
+      if (tubeS.hidden && TT.Birds && TT.Birds.setVisible) TT.Birds.setVisible(!slideOn());
+      tubeS.k = 0; tubeS.n = 0; tubeS.inside = false; tubeS.hidden = false;
+    }
+    // créatures bavardes (deep_talk.js) : seulement pendant la course du niveau 10
+    let deepTalk = false;
+    const deepArg = { playerPos: null, insideK: 0, racing: false, camera };
+    function updateDeepTalk(dt) {
+      const D = TT.DeepTalk, L = tubeOn() ? TT.Course.deepLife : null;
+      const on = !!(D && L && player && (state === 'countdown' || state === 'race'));
+      if (on !== deepTalk) {
+        deepTalk = on;
+        safe('DeepTalk', () => (on ? D.start && D.start(L) : D && D.stop && D.stop()));
+      }
+      if (!on || !D.update) return;
+      deepArg.playerPos = bodyPos() || player.ski.position;
+      deepArg.insideK = tubeS.k;
+      deepArg.racing = state === 'race';
+      try { D.update(dt, deepArg); } catch (e) { logErr('DeepTalk.update', e); }
     }
 
     // ------------------------------------------------------------------ invites contextuelles + actions (UI)
@@ -3060,6 +3163,7 @@
     function waterH(x, z, yHint) {
       const W = TT.Water;
       if (!W || !W.heightAt) return 0;
+      if (yHint === undefined && player && tubeOn()) yHint = bodyY(); // tube ou mer : selon l'endroit où est le joueur
       const h = W.heightAt(x, z, time, yHint);
       return isFinite(h) ? h : 0;
     }
@@ -3137,6 +3241,27 @@
         ty = Math.max(ty + TT.lerp(1.1, 0, 1 - slideCamK), baseY + hb + TT.lerp(3.2, swim.camH, sb) + 0.3 * flight); // un peu plus haut : on voit par-dessus les parois
         lookTarget -= slideG * 6 * slideCamK;
       }
+      // tube sous-marin : hauteurs de caméra et de regard suivies PAR RAPPORT à l'eau du parcours (W = 0 en mer) → la caméra
+      // descend et remonte avec la pente, sans retard ni saut aux embouchures
+      const TB = tubeOn() ? TT.Course.tubeInfo() : null;
+      let tubeK = 0;
+      if (TB) {
+        const s0 = player.progress.s || 0, inside = tubeNow();
+        tubeK = chase.snap ? (inside ? 1 : 0) : damp(chase.tubeK, inside ? 1 : 0, 3.5, dt);
+        chase.tubeK = tubeK;
+        // sens de la course ou à contresens : où la caméra et le regard se trouvent le long du tube
+        const tan = player.progress.tangent, dir = -Math.sin(chase.yaw) * tan.x - Math.cos(chase.yaw) * tan.z;
+        // juste après la sortie, la caméra est encore dans la pente : on continue jusqu'à ce qu'elle soit dehors
+        const under = inside || (chase.under && !chase.snap && TB.yAt(s0 - dist * dir) > -3);
+        const wBody = under ? TB.yAt(s0) : 0;
+        const wCam = under ? TB.yAt(s0 - dist * dir) : 0, wLook = under ? TB.yAt(s0 + 8 * dir) : 0;
+        chase.under = under && (inside || wCam < 0);
+        chase.y += wCam - chase.wCam; // le ressort ne voit que l'écart à la pente
+        chase.lookY += wBody - chase.wBody;
+        chase.wCam = wCam; chase.wBody = wBody;
+        ty += wCam - wBody + tubeK * 0.5 * (1 - sb);
+        lookTarget += 0.55 * (wLook - wBody) + tubeK * 0.9 * (1 - sb); // un peu plus haut : on voit l'arrondi du verre et les poissons
+      } else chase.tubeK = chase.wCam = chase.wBody = 0;
       if (chase.snap) {
         chase.relX = tx; chase.relZ = tz; chase.vX = chase.vZ = 0;
         chase.y = ty; chase.vY = 0;
@@ -3174,15 +3299,38 @@
         chase.y = minY;
         if (chase.vY < 0) chase.vY = 0;
       }
+      if (TB) keepCamInTube(TB, camPos, p); // en dernier : le verre a priorité
       let lookY = chase.lookY;
       if (env > 0) {
         camPos.y = TT.lerp(camPos.y, waterH(camPos.x, camPos.z) - dip.depth, env);
         lookY = TT.lerp(lookY, p.y + 0.15, 0.6 * env);
       }
+      if (TB) chase.y = TT.lerp(chase.y, camPos.y, 0.5);
       const ahead = onFoot ? (5.4 + 1.0 * footRush) : TT.lerp(4, 2.2 + 0.12 * tv, sb);
       camLook.set(p.x - Math.sin(chase.yaw) * ahead, lookY, p.z - Math.cos(chase.yaw) * ahead);
       camRoll = chase.roll;
-      fovTarget = baseFov + 3 * clamp(speed / 22, 0, 1.4) + 7 * sb * clamp(tv / TURTLE.max, 0, 1) + (activeSki().boost > 0 ? 8 : 0) + (SL ? 3 * clamp((speed - 22) / 14, 0, 1) : 0) + (swim.mode === 'foot' ? 6 * footRush : 0);
+      fovTarget = baseFov + 3 * clamp(speed / 22, 0, 1.4) + 7 * sb * clamp(tv / TURTLE.max, 0, 1) + (activeSki().boost > 0 ? 8 : 0) + (SL ? 3 * clamp((speed - 22) / 14, 0, 1) : 0) + 11 * tubeK * (1 - 0.5 * sb) + (swim.mode === 'foot' ? 6 * footRush : 0);
+    }
+    // tube : la caméra reste à plus de CAM_GLASS m du verre (jamais dehors, jamais à travers), et au-dessus de l'eau du tube.
+    // Juste avant l'entrée / après la sortie, elle passe sous l'arche sans toucher.
+    const CAM_GLASS = 1.5;
+    const camTL = { i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 };
+    function keepCamInTube(T, cp, p) {
+      if (!tubeNow()) { // pilote en surface : seulement si la caméra est encore dans l'embouchure
+        if (!T.locate(cp.x, Math.max(cp.y, -2), cp.z, camTL)) return;
+      } else {
+        T.locate(cp.x, p.y + 3, cp.z, camTL); // remplit s, lat, axisY même hors du verre
+        if (T.inTube(camTL.s) < 0) return;
+      }
+      const m = T.R - CAM_GLASS;
+      let lat = camTL.lat, dy = cp.y - camTL.axisY;
+      const r = Math.sqrt(lat * lat + dy * dy);
+      if (r > m) {
+        const k = m / r, l2 = lat * k, y2 = dy * k;
+        cp.x += -camTL.tz * (l2 - lat);
+        cp.z += camTL.tx * (l2 - lat);
+        cp.y = camTL.axisY + y2;
+      }
     }
     // toboggan : la caméra reste entre les parois (latéral) du canal où se trouve le pilote
     const camLoc = { i: 0, t: 0, s: 0, lat: 0, h: 0, gx: 0, gz: 0, tb: 0, hw: 0, tx: 0, tz: 0, dhds: 0 };
@@ -3519,6 +3667,7 @@
         }
       }
       // décor du toboggan (espace) : après la caméra, avant le rendu
+      if (C) C.focusPos = player ? bodyPos() || player.ski.position : null;
       if (C && C.postCamera) {
         try {
           C.postCamera(dt, time, camera, racers);
@@ -3527,6 +3676,7 @@
         }
       }
       updateUnderwater();
+      updateDeepTalk(dt);
       if (state === 'vortex' && vT >= VORTEX_DUR) enterResults();
       if (state === 'results') {
         fadeT += dt;

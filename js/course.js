@@ -17,6 +17,7 @@
   const BUOY_S0 = 32;           // première bouée juste après le portique DÉPART (z = −26)
   const START_Z = -26;          // portique DÉPART (devant la grille)
   const GATE_FRAC = 0.31;       // demi-largeur de porte = 31 % de la largeur de piste (porte = 62 %)
+  const TUBE_GATE_HW = 8.1;     // porte dans un tube (niveau 10) : piliers contre le verre, on ne peut pas passer à côté
   const BONUS_RESPAWN = 8;
   const ITEM_RESPAWN = 6;
   const MAX_JUMPS = 12, MAX_WHIRL = 4, MAX_FOAM = 16; // limites de water.js
@@ -63,6 +64,10 @@
     { id: 9, name: 'Île de Ré', subtitle: 'Le tour de l’île… et sa tempête !', difficulty: 4, swell: 0.75, sky: 'day',
       re: true, alwaysOpen: true, isNew: true,
       aiSkill: [0.55, 0.62, 0.68, 0.74, 0.80], aiAggression: 0.55, itemUseRate: 0.7 },
+    // 10 : haute mer et tunnels transparents sous la mer (tube.js + deep_life.js) ; deep = aucun fond visible, jamais de sable
+    { id: 10, name: 'Le Tunnel des Abysses', subtitle: 'Un tube géant sous la mer !', difficulty: 3, swell: 0.85, chop: 0.8, sky: 'day',
+      tube: true, deep: true, alwaysOpen: true, isNew: true,
+      aiSkill: [0.48, 0.55, 0.61, 0.67, 0.73], aiAggression: 0.45, itemUseRate: 0.6 },
   ];
 
   // Rangées de pickups en travers de la piste
@@ -70,12 +75,33 @@
   const ROW_B = ['missile', 'bonus', 'mushroom', 'bonus', 'missile'];
   const ROW_C = ['mushroom', 'missile', 'bonus', 'missile', 'mushroom'];
 
+  // Niveau 10 : tracé (m, deg) et abscisses des tubes (entrée, sortie, profondeur de l'eau au fond)
+  // (grand demi-tour vers la droite : le parcours tient dans un carré, la minicarte reste lisible)
+  const ABYSS_PATH = [
+    { S: 265 }, { R: 150, a: 42 }, { S: 160 },                     // tube 1 : 170 → 470
+    { R: 110, a: -50 }, { S: 187 }, { R: 150, a: 55 }, { S: 160 },  // tube 2
+    { R: 110, a: 60 }, { S: 187 }, { R: 130, a: 60 }, { S: 160 },   // tube 3
+    { R: 110, a: -55 }, { S: 187 }, { R: 160, a: 62 }, { S: 160 },  // tube 4
+    { R: 110, a: -52 }, { S: 187 }, { R: 140, a: 45 }, { S: 350 },  // tube 5, puis ligne droite d'arrivée
+  ];
+  const ABYSS_TUBES = (function () {
+    const out = [], curves = [1, 5, 9, 13, 17], depth = [28, 34, 31, 42, 28], MARGIN = 95; // droite avant / après le virage du tube
+    let s = 0, k = 0;
+    ABYSS_PATH.forEach((g, i) => {
+      const L = g.S != null ? g.S : (g.R * Math.abs(g.a) * PI) / 180;
+      if (i === curves[k]) { out.push({ s0: s - MARGIN, s1: s + L + MARGIN, depth: depth[k] }); k++; }
+      s += L;
+    });
+    return out;
+  })();
+
   // Conventions des définitions de placement (résolues par defS / resolve) :
   //   { seg, u }        : segment k du tracé « tortue », fraction u (niveaux 2–5)
   //   { f }             : fraction de la longueur jusqu'à l'arrivée
   //   { fromFinish }    : finishS + valeur
   //   { at: [x, z] }    : point monde (niveau 1 : mis à l'échelle comme le tracé)
   //   { anchor: [x,z] } : s = projection de ce point monde ; + lat
+  //   { tubeIn | tubeMid | tubeOut: k, ds | du } : niveau 10, entrée / milieu / sortie du tube k + décalage (m)
   //   lat               : décalage latéral (+ = droite) ; edge : île collée au bord (lat = ±(HALF + edge + r))
   const LEVEL_DEFS = [
     // ---------------- 1 : Lagon Turquoise — le croquis de l'enfant ----------------
@@ -361,6 +387,45 @@
       boats: 12, boatInside: 0.25, boatCross: 0.15, boatCircle: 0.35,
       boatTypes: { cross: ['sailboat', 'catamaran', 'rowboat'], circle: ['sailboat', 'duckPedalo', 'catamaran'], anchor: ['sailboat', 'rowboat', 'catamaran', 'duckPedalo'] },
     },
+    // ---------------- 10 : Le Tunnel des Abysses (haute mer : ni île, ni château, ni arche rocheuse) ----------------
+    // exact : les longueurs de path sont en mètres réels (pas de mise à l'échelle), les tubes { s0, s1, depth } sont calés dessus.
+    // Chaque tube : ≥ 95 m droits à l'entrée (après 70 m d'entonnoir, droits aussi) et à la sortie, puis 65 m droits (tremplin).
+    {
+      exact: true, target: 0, width: 36, seed: 101010, gateFrac: 0.4, // portes larges : on sort des tubes à pleine vitesse
+      path: ABYSS_PATH, tubes: ABYSS_TUBES,
+      jumps: [
+        // sans pad (sauf le dernier) : on sort du tube à 30 m/s, une impulsion de plus ferait voler jusque dans le virage
+        { tubeOut: 0, ds: 40, amp: 1.7 }, { tubeOut: 1, ds: 40, amp: 1.8 },
+        { tubeOut: 2, ds: 40, amp: 1.8 }, { tubeOut: 3, ds: 40, amp: 1.7 }, { tubeOut: 4, ds: 45, amp: 2.2, pad: true },
+      ],
+      gates: [
+        { tubeIn: 1, ds: -84, off: 0 }, { tubeMid: 1, tube: true }, { tubeIn: 2, ds: -84, off: 0 }, { tubeIn: 3, ds: -84, off: 0 },
+        { tubeMid: 3, tube: true }, { tubeIn: 4, ds: -84, off: 0 }, { tubeOut: 4, ds: 110, off: 0 },
+      ],
+      pads: [
+        { s: 80, lat: 0 }, { tubeOut: 1, ds: 150, lat: 5 },
+        { tubeIn: 0, ds: 24, lat: 0 }, { tubeMid: 0, du: 10, lat: 3 }, { tubeIn: 1, ds: 30, lat: 0 }, { tubeMid: 1, du: 60, lat: -3 },
+        { tubeMid: 2, du: -30, lat: 3 }, { tubeIn: 3, ds: 24, lat: 0 }, { tubeMid: 3, du: 70, lat: 0 }, { tubeMid: 4, du: 0, lat: -3 },
+      ],
+      rows: [
+        { tubeMid: 0, du: 45, types: ['bonus', 'missile', 'mushroom'] }, { tubeOut: 0, ds: 76, types: ROW_A },
+        { tubeMid: 1, du: -50, types: ['mushroom', 'bonus', 'missile'] }, { tubeOut: 1, ds: 78, types: ROW_B },
+        { tubeMid: 2, du: 30, types: ['missile', 'bonus', 'mushroom'] }, { tubeOut: 2, ds: 78, types: ROW_C },
+        { tubeMid: 3, du: -50, types: ['bonus', 'mushroom', 'bonus'] }, { tubeOut: 3, ds: 78, types: ROW_A },
+        { tubeMid: 4, du: 45, types: ['mushroom', 'bonus', 'missile'] },
+      ],
+      offPickups: [{ tubeOut: 0, ds: 95, lat: 34, type: 'bonus' }, { tubeOut: 2, ds: 105, lat: 36, type: 'bonus' }], autoOffPickups: 0,
+      whirlpools: [{ tubeOut: 1, ds: 112, lat: -50, radius: 17, depth: 2.2 }, { tubeOut: 3, ds: 105, lat: -46, radius: 15, depth: 2.0 }],
+      islands: [], autoIslands: 0, farIslands: -1, arches: [],
+      sharks: [
+        { tubeOut: 0, ds: 108, lat: -20, type: 'ellipse', a: 18, b: 8, rot: 0.4, speed: 4.8 },
+        { tubeOut: 1, ds: 126, lat: 18, type: 'eight', a: 18, b: 12, rot: 0, speed: 5 },
+        { tubeOut: 2, ds: 120, lat: -19, type: 'ellipse', a: 18, b: 8, rot: -0.3, speed: 5.2 },
+        { tubeOut: 4, ds: 90, lat: 20, type: 'eight', a: 18, b: 12, rot: 0.3, speed: 5 },
+      ],
+      boats: 9, boatInside: 0.2, boatCross: 0.1, boatCircle: 0.35,
+      boatTypes: { cross: ['sailboat', 'catamaran'], circle: ['sailboat', 'catamaran', 'duckPedalo'], anchor: ['sailboat', 'catamaran', 'pirateRaft', 'flamingo'] },
+    },
   ];
 
   // ---------------------------------------------------------------------------
@@ -436,7 +501,7 @@
     // tortue : yaw 0 = −Z, a > 0 = virage à droite
     let raw = 0;
     for (const sg of def.path) raw += sg.S != null ? sg.S : (sg.R * Math.abs(sg.a) * PI) / 180;
-    const k = (def.target + FINISH_TAIL) / raw;
+    const k = def.exact ? 1 : (def.target + FINISH_TAIL) / raw;
     worldScale = 1;
     let x = 0, z = 0, yaw = 0, s = 0;
     xs.push(0); zs.push(0);
@@ -540,14 +605,20 @@
     return lo;
   }
 
-  // y = 0 (mer, rivière) ; toboggan : hauteur de la surface au centre du canal (0 dans le lac)
+  // y = 0 (mer, rivière) ; toboggan : hauteur de la surface au centre du canal (0 dans le lac) ; tube : eau du tube
   C.pointAt = function (s, out) {
     out = out || new V3();
     if (!NS) return out.set(0, 0, 0);
     const i = segAt(s);
     const d = s - SA[i];
-    return out.set(PX[i] + TX[i] * d, slide && s < slide.sExit ? slide.yAt(s) : 0, PZ[i] + TZ[i] * d);
+    return out.set(PX[i] + TX[i] * d, slide && s < slide.sExit ? slide.yAt(s) : tube ? tube.yAt(s) : 0, PZ[i] + TZ[i] * d);
   };
+  // même point, au niveau de la mer (tracé 2D donné à TT.Tube.create)
+  function flatPointAt(s, out) {
+    C.pointAt(s, out);
+    out.y = 0;
+    return out;
+  }
 
   C.tangentAt = function (s, out) {
     out = out || new V3();
@@ -623,6 +694,7 @@
     res.lateral = lat;
     res.index = i;
     res.tangent.set(tx / tl, 0, tz / tl);
+    if (tube) { res.onCourse = Math.abs(lat) < (laneHW(s) || HALF) + 4; return res; }
     res.onCourse = river ? Math.abs(lat) < riverHW(s) + 2 : slide ? Math.abs(lat) < C.halfWidthAt(s) + 2 : Math.abs(lat) < HALF + 4;
     return res;
   }
@@ -672,7 +744,7 @@
           ws.height = r.height;
           if (r.normal) ws.normal.copy(r.normal);
         }
-        if (!(ws.height > -50 && ws.height < (slide ? 5000 : 50))) ws.height = 0;
+        if (!(ws.height > (tube ? -200 : -50) && ws.height < (slide ? 5000 : 50))) ws.height = 0;
         if (!(ws.normal.y > 0.05)) ws.normal.set(0, 1, 0);
         return ws;
       } catch (e) {
@@ -697,7 +769,8 @@
       if (typeof W.setWhirlpools === 'function') W.setWhirlpools(C.whirlpools.map((w) => ({ x: w.x, z: w.z, radius: w.radius, depth: w.depth, spin: w.spin })));
       if (typeof W.setFoamSpots === 'function') W.setFoamSpots(foamSpots);
       if (typeof W.setFalls === 'function') W.setFalls(river ? river.waterFalls : []);
-      if (typeof W.setColors === 'function') W.setColors(river ? RIVER_COLORS : slide ? LAKE_COLORS : null);
+      if (typeof W.setColors === 'function') W.setColors(river ? RIVER_COLORS : slide ? LAKE_COLORS : isDeep() ? W.ABYSS_COLORS || ABYSS_FALLBACK : null);
+      if (typeof W.setTube === 'function') W.setTube(tube);
       if (typeof W.setChopScale === 'function') W.setChopScale(C.level && typeof C.level.chop === 'number' ? C.level.chop : null);
       if (typeof W.setSwellScale === 'function' && C.level) W.setSwellScale(C.level.swell);
     } catch (e) {
@@ -1004,6 +1077,9 @@
   const _w = new V3(), _t = new V3(), _pr = { s: 0, lateral: 0, index: 0, tangent: new V3(), onCourse: true };
   function defS(d) {
     if (d.s != null) return d.s;
+    if (d.tubeIn != null) return ABYSS_TUBES[d.tubeIn].s0 + (d.ds || 0);
+    if (d.tubeOut != null) return ABYSS_TUBES[d.tubeOut].s1 + (d.ds || 0);
+    if (d.tubeMid != null) return 0.5 * (ABYSS_TUBES[d.tubeMid].s0 + ABYSS_TUBES[d.tubeMid].s1) + (d.du || 0);
     if (d.seg != null) return segStartS[d.seg] + (d.u == null ? 0.5 : d.u) * segLenS[d.seg];
     if (d.f != null) return d.f * C.finishS;
     if (d.fromFinish != null) return C.finishS + d.fromFinish;
@@ -1180,7 +1256,7 @@
     return R.HW[i] + (R.HW[i + 1] - R.HW[i]) * u;
   }
   function riverDHW(s) { return (riverHW(s + 1) - riverHW(s - 1)) * 0.5; }
-  C.halfWidthAt = function (s) { return river ? riverHW(s) : slide ? (s < slide.sExit ? slide.hwAt(s) : 60) : HALF; };
+  C.halfWidthAt = function (s) { return river ? riverHW(s) : tube ? laneHW(s) || HALF : slide ? (s < slide.sExit ? slide.hwAt(s) : 60) : HALF; };
   C.isRiver = function () { return !!river; };
   C.riverInfo = function () { return river; }; // tests / outillage (lecture)
 
@@ -1326,6 +1402,7 @@
 
   // contact berge : out = { nx, nz (normale vers l'eau), pen (m) } ; prog = objet progress propre à l'appelant
   C.bankContact = function (pos, prog, out, margin) {
+    if (tube && pos) return tubeContact(pos, out, margin);
     if (slide && pos) return slide.contact(pos, out, margin == null ? undefined : margin, pos.y);
     if (!river || !pos) return false;
     const pr = C.progress(pos, prog);
@@ -1361,6 +1438,13 @@
   }
   C.currentAt = function (pos, prog, out) {
     out.set(0, 0, 0);
+    if (tube && pos) { // tube : courant de l'eau (m/s) ; en mer : rien
+      if (tube.locate(pos.x, pos.y, pos.z, _tl)) {
+        sampleWater(pos.x, pos.z, pos.y);
+        out.set(ws.velocity.x, 0, ws.velocity.z);
+      }
+      return out;
+    }
     if (slide && pos) { slide.flowVel(pos, out); out.y = 0; return out; } // toboggan : vitesse de l'eau (m/s)
     if (!river) return out;
     const pr = C.progress(pos, prog);
@@ -1488,6 +1572,14 @@
     if (reWorld && camera) {
       try { reWorld.postCamera(dt, time, camera, racers || EMPTY_R); } catch (e) { console.warn('[Course] Re.postCamera', e); }
     }
+    if (tube && camera) {
+      try { if (tube.update) tube.update(dt, time, camera, racers || EMPTY_R); } catch (e) { console.warn('[Course] Tube.update', e); }
+      if (deepLife && deepLife.update) {
+        try { deepLife.update(dt, time, camera, C.focusPos); } catch (e) { console.warn('[Course] DeepLife.update', e); }
+      }
+      cullAbyss(camera.position);
+      return;
+    }
     if (!slide || !camera) return;
     slide.update(dt, time, camera);
     const W = TT.Water;
@@ -1538,6 +1630,154 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Tubes sous-marins (niveau 10) : TT.Tube (géométrie, eau, parois, rendu) + TT.DeepLife (faune des abysses).
+  // Module absent : le niveau reste une course de haute mer en surface.
+  // ---------------------------------------------------------------------------
+  const ABYSS_FALLBACK = { deep: 0x06307a, mid: 0x0d58ae, shallow: 0x2f9bd8, underwater: 0x0b3f86, underFog: 0x0a3878, underBg: 0x061f52 };
+  const FUNNEL = 70;            // entonnoir flottant avant l'entrée d'un tube (m)
+  const TUBE_WATER_HW = 9.37;   // demi-largeur de l'eau dans un tube (jusqu'au verre)
+  let tube = null;              // objet TT.Tube
+  let deepLife = null;          // handle TT.DeepLife
+  const newTubeLoc = () => ({ i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 });
+  const _tl = newTubeLoc(); // grade > 0 en descente (comme TT.Slide), dhds = dW/ds signée
+  const _tbSki = { position: null, velocity: new V3(), bankPad: 0 };
+  C.isTube = function () { return !!tube; };
+  C.tubeInfo = function () { return tube; };
+  C.deepLife = null;
+  C.focusPos = null;            // position du joueur (jet ski, nageur ou tortue), posée par main.js pour la faune
+  function isDeep() { return !!(C.level && C.level.deep); }
+  // demi-largeur navigable (centre du jet ski) imposée dans un tube et son entonnoir, 0 ailleurs
+  function laneHW(s) {
+    if (!tube) return 0;
+    const T = tube.tubes;
+    for (let i = 0; i < T.length; i++) {
+      const t = T[i];
+      if (s < t.s0 - FUNNEL || s > t.s1) continue;
+      if (s >= t.s0) return tube.hwAt(s) || 7.8;
+      const e = tube.hwAt(t.s0 + 0.01) || 7.8;
+      return HALF + (e - HALF) * ((s - t.s0 + FUNNEL) / FUNNEL);
+    }
+    return 0;
+  }
+  C.laneHalfAt = laneHW;
+  // s dans un tube ou à moins de `before` m avant l'entrée / `after` m après la sortie ?
+  function nearTube(s, before, after) {
+    if (!tube) return false;
+    const T = tube.tubes;
+    for (let i = 0; i < T.length; i++) if (s > T[i].s0 - before && s < T[i].s1 + after) return true;
+    return false;
+  }
+  // à l'abscisse s, le parcours est sous la mer et pos n'est pas dans le tube (passé par-dessus, sorti du verre)
+  C.offTube = function (pos, s) {
+    if (!tube || tube.inTube(s) < 0 || tube.yAt(s) > -6) return false;
+    return !tube.locate(pos.x, pos.y, pos.z, _tl);
+  };
+  // corps dans un tube ?
+  C.inTubeAt = function (pos, out) { return !!tube && tube.locate(pos.x, pos.y, pos.z, out || _tl); };
+  function tubeContact(pos, out, margin) {
+    if (tube.locate(pos.x, pos.y, pos.z, _tl)) {
+      const hw = TUBE_WATER_HW - (margin == null ? 1.6 : margin);
+      const g = (_tl.lat < 0 ? -_tl.lat : _tl.lat) - hw;
+      if (g < -0.35) return false;
+      const sg = _tl.lat >= 0 ? 1 : -1;
+      out.nx = _tl.tz * sg; out.nz = -_tl.tx * sg; out.pen = g;
+      return true;
+    }
+    _tbSki.position = pos;
+    return typeof tube.bank === 'function' && !!tube.bank(_tbSki, out);
+  }
+  // Le tube où se trouve l'abscisse s, présenté comme un canal de TT.Slide (tortue géante : sealife.js, main.js) ; sinon null
+  let channels = [];
+  function makeChannel(t) {
+    const o = newTubeLoc();
+    return {
+      s0: t.s0, sExit: t.s1, UW: TUBE_WATER_HW,
+      pointAt: (s, out) => C.pointAt(s, out),
+      tangentAt: (s, out) => C.tangentAt(s, out),
+      hwAt: () => TUBE_WATER_HW,
+      yAt: (s) => tube.yAt(s),
+      locate(x, z, y, out) {
+        if (!tube || !tube.locate(x, y, z, o)) return false;
+        out.s = o.s; out.lat = o.lat; out.h = o.h; out.hw = TUBE_WATER_HW;
+        out.gx = o.dhds * o.tx; out.gz = o.dhds * o.tz; out.tx = o.tx; out.tz = o.tz; out.tb = 0; out.dhds = o.dhds;
+        return true;
+      },
+    };
+  }
+  C.tubeChannel = function (s) {
+    if (!tube) return null;
+    const k = tube.inTube(s);
+    return k >= 0 ? channels[k] || null : null;
+  };
+  function setupTube(def) {
+    if (!TT.Tube || !TT.Tube.create) { console.warn('[Course] TT.Tube absent : niveau 10 sans tubes'); return null; }
+    try {
+      tube = TT.Tube.create({ pointAt: flatPointAt, tangentAt: C.tangentAt, width: WIDTH }, def.tubes.map((t) => ({ s0: t.s0, s1: t.s1, depth: t.depth })));
+    } catch (e) {
+      console.warn('[Course] Tube.create a échoué', e);
+      tube = null;
+      return null;
+    }
+    channels = tube.tubes.map(makeChannel);
+    for (let k = 0; k < N; k++) C.centerline[k].y = tube.yAt(SA[k]);
+    return tube;
+  }
+  function buildTubeDecor(scene, root) {
+    const quality = TT.isTouch && TT.isTouch() ? 'low' : 'high';
+    try { if (tube.build) tube.build(root, { quality }); } catch (e) { console.warn('[Course] Tube.build', e); }
+    if (TT.DeepLife && TT.DeepLife.build && scene) {
+      try { deepLife = TT.DeepLife.build(scene, { tube, quality, seed: 10 }) || null; } catch (e) { console.warn('[Course] DeepLife.build', e); deepLife = null; }
+    }
+    C.deepLife = deepLife;
+  }
+  // Niveau 10 : draw calls économisés. Objets lointains masqués ; au fond d'un tube, tout ce qui flotte en surface
+  // (et, depuis la surface, ce qui est au fond) est invisible à travers 15 m d'eau.
+  let abyssRT = null; // [{ o, x, y, z, far2 }] objets fixes (portes, pads, portique, arche, vortex)
+  function near10(cp, x, y, z, far) {
+    if (cp.y < -14 ? y > -4 : cp.y > 0 && y < -16) return false;
+    const dx = x - cp.x, dz = z - cp.z;
+    return dx * dx + dz * dz < far * far;
+  }
+  function cullAbyss(cp) {
+    for (let i = 0; i < pickRT.length; i++) {
+      const b = pickRT[i], g = b.obj.group;
+      if (g.visible && !near10(cp, b.x, b.pub.position.y, b.z, 190)) g.visible = false;
+    }
+    for (let i = 0; i < padRT.length; i++) {
+      const p = padRT[i];
+      if (p.obj) p.obj.group.visible = near10(cp, p.x, p.pub.position.y, p.z, 190);
+    }
+    for (let i = 0; i < gateRT.length; i++) {
+      const g = gateRT[i].gate.position;
+      gateRT[i].group.visible = near10(cp, g.x, g.y, g.z, 330);
+    }
+    for (let i = 0; i < boatRT.length; i++) {
+      const q = boatRT[i].pub.position;
+      boatRT[i].obj.group.visible = near10(cp, q.x, q.y, q.z, 330);
+    }
+    for (let i = 0; i < sharkRT.length; i++) {
+      const q = sharkRT[i].pub.position;
+      sharkRT[i].obj.group.visible = near10(cp, q.x, q.y, q.z, 220);
+    }
+    if (abyssRT) for (let i = 0; i < abyssRT.length; i++) {
+      const q = abyssRT[i].position;
+      abyssRT[i].visible = near10(cp, q.x, 0, q.z, 600);
+    }
+  }
+  function disposeTube() {
+    abyssRT = null;
+    if (TT.Water && TT.Water.setTube) { try { TT.Water.setTube(null); } catch (e) { console.warn('[Course] Water.setTube', e); } }
+    if (TT.Physics && TT.Physics.setTube) TT.Physics.setTube(null);
+    if (!tube) return;
+    if (TT.Water && TT.Water.setSurfaceProvider) TT.Water.setSurfaceProvider(null);
+    try { if (deepLife) deepLife.dispose(); } catch (e) { console.warn('[Course] DeepLife.dispose', e); }
+    try { if (tube.dispose) tube.dispose(); } catch (e) { console.warn('[Course] Tube.dispose', e); }
+    deepLife = null; C.deepLife = null;
+    channels = [];
+    tube = null;
+  }
+
+  // ---------------------------------------------------------------------------
   // Construction du monde pour un niveau
   // ---------------------------------------------------------------------------
   function buildWorld(root, def, rng) {
@@ -1547,6 +1787,7 @@
     const isRiver = !!river;
     if (isRiver) for (const F of river.falls) sZones.push({ a: F.s - F.bow - 55, b: F.s + 58, kind: 'fall' });
     const isSlide = !!slide;
+    if (tube) for (const t of tube.tubes) sZones.push({ a: t.s0 - FUNNEL - 2, b: t.s1 + 10, kind: 'tube' });
     if (isSlide) for (const c of slide.cascades) sZones.push({ a: c.crestS - 50, b: c.crestS + 45, kind: 'fall' });
 
     // --- tremplins (lignes droites uniquement) + boost pads sur la montée ---
@@ -1569,7 +1810,7 @@
         s = bestS;
       }
       const len = d.length || 17, wid = d.width || Math.min(16, HALF - 2);
-      if (!sFree(s, 4, ['jump', 'start', 'finish'])) continue;
+      if (!sFree(s, 4, tube ? ['jump', 'start', 'finish', 'tube'] : ['jump', 'start', 'finish'])) continue;
       C.pointAt(s, P2);
       C.tangentAt(s, _t);
       const j = { x: P2.x, z: P2.z, dirX: _t.x, dirZ: _t.z, amp: d.amp, width: wid, length: len, s, pad: !!d.pad };
@@ -1592,14 +1833,19 @@
     C.gates = [];
     gateRT.length = 0;
     pillarList.length = 0;
-    const hw = WIDTH * GATE_FRAC;
     for (let gi = 0; gi < def.gates.length; gi++) {
+      let hw = WIDTH * (def.gateFrac || GATE_FRAC);
       const d = def.gates[gi];
       const s = slideS(defS(d), 8, ['jump', 'gate', 'start', 'finish'], 48);
       if (s == null) continue;
       const lat = (d.off || 0) * (HALF - hw - 1);
       trackToWorld(s, lat, P2);
       C.tangentAt(s, _t);
+      if (d.tube) { // porte posée sur l'eau du tube (au fond, presque plat) ; sans module tube : pas de porte
+        if (!tube) continue;
+        hw = TUBE_GATE_HW;
+        P2.y = tube.yAt(s);
+      }
       const g = { index: C.gates.length, s, position: P2.clone(), tangent: _t.clone(), halfWidth: hw, lateral: lat, passed: new Set() };
       C.gates.push(g);
       sZones.push({ a: s - 6, b: s + 6, kind: 'gate' });
@@ -1608,13 +1854,14 @@
       const grp = fb ? fb.group : object3D(obj, () => null);
       const setState = fb ? fb.setState : obj && typeof obj.setState === 'function' ? obj.setState.bind(obj) : noop;
       const upd = !fb && obj && typeof obj.update === 'function' ? obj.update.bind(obj) : noop;
-      grp.position.set(P2.x, 0, P2.z);
+      grp.position.set(P2.x, P2.y, P2.z);
       grp.rotation.y = Math.atan2(-_t.x, -_t.z);
+      if (d.tube) grp.traverse((o) => { o.userData.noUnderwater = true; }); // au sec sous le verre : couleurs franches à −40 m
       root.add(grp);
       gateRT.push({ gate: g, group: grp, setState, update: upd, state: '' });
       for (const sx of [-1, 1]) {
         const px = P2.x + -_t.z * hw * sx, pz = P2.z + _t.x * hw * sx;
-        pillarList.push({ x: px, z: pz });
+        pillarList.push({ x: px, z: pz, y: P2.y, side: d.tube ? sx : 0 });
         discs.push({ x: px, z: pz, r: 2, kind: 'gate' });
       }
     }
@@ -1628,7 +1875,7 @@
       let types = d.types;
       if (WIDTH < 34 && types.length === 5) types = [types[0], types[1], types[3], types[4]];
       const n = types.length;
-      const span = HALF - 4;
+      const span = tube && tube.inTube(s) >= 0 ? 5.4 : HALF - 4;
       for (let k = 0; k < n; k++) {
         const lat = n === 1 ? 0 : -span + (2 * span * k) / (n - 1);
         pickDefs.push({ s, lat, type: types[k], onCourse: true });
@@ -1819,7 +2066,7 @@
         : animated(callOn(TT.Items, 'createPickup', [d.type]), () => fallbacks.pickup(d.type));
       root.add(obj.group);
       const pub = { position: new V3(P2.x, 1, P2.z), type: d.type, active: true, onCourse: !!d.onCourse };
-      const yh = isSlide && d.s != null ? slide.yAt(d.s) : undefined;
+      const yh = isSlide && d.s != null ? slide.yAt(d.s) : tube && d.s != null && tube.inTube(d.s) >= 0 ? tube.yAt(d.s) : undefined;
       pickRT.push({ pub, obj, timer: 0, sc: 1, sv: 0, phase: rng() * 6.28, x: P2.x, z: P2.z, yh, respawn: d.type === 'bonus' ? BONUS_RESPAWN : ITEM_RESPAWN });
       C.pickups.push(pub);
       if (d.type === 'bonus') C.bonuses.push(pub);
@@ -1843,7 +2090,7 @@
         const obj = animated(sc('createBoostPad'), fallbacks.boostPad);
         root.add(obj.group);
         const hs = obj.raw && obj.raw.halfSize ? obj.raw.halfSize : { x: 2.15, z: 3.15 };
-        padRT.push({ pub, obj, ramp: null, x: P2.x, z: P2.z, tx: _t.x, tz: _t.z, yaw: Math.atan2(-_t.x, -_t.z), hx: hs.x + 0.6, hz: hs.z + 0.6, yh: isSlide ? slide.yAt(d.s) : undefined });
+        padRT.push({ pub, obj, ramp: null, x: P2.x, z: P2.z, tx: _t.x, tz: _t.z, yaw: Math.atan2(-_t.x, -_t.z), hx: hs.x + 0.6, hz: hs.z + 0.6, yh: isSlide ? slide.yAt(d.s) : tube && tube.inTube(d.s) >= 0 ? tube.yAt(d.s) : undefined });
       }
       C.boostPads.push(pub);
       discs.push({ x: P2.x, z: P2.z, r: 4, kind: 'pad' });
@@ -1885,6 +2132,7 @@
           else {
             latOf(x, z);
             if (Math.abs(_pr.lateral) < HALF + 6 && !sFree(_pr.s, r + 8, null)) ok = false;
+            else if (tube && Math.abs(_pr.lateral) < 45 && nearTube(_pr.s, FUNNEL + 20, 30)) ok = false; // jamais devant ni au-dessus d'un tube
             else if (isRiver && (Math.abs(_pr.lateral) > riverHW(_pr.s) - r - 5 || !sFree(_pr.s, r + 6, ['start', 'finish']))) ok = false;
           }
         }
@@ -1953,14 +2201,20 @@
 
     // --- bouées : rouge à gauche, jaune à droite (pas sur la rivière : les berges délimitent) ---
     const s0 = BUOY_S0, s1 = C.finishS - 6;
-    const n = isRiver || isSlide ? 0 : Math.max(2, Math.round((s1 - s0) / BUOY_SPACING) + 1);
+    let n = isRiver || isSlide ? 0 : Math.max(2, Math.round((s1 - s0) / BUOY_SPACING) + 1);
     const sp = (s1 - s0) / (n - 1);
+    let buoyS = null; // niveau 10 : seulement en surface (les tubes et leurs entonnoirs guident tout seuls)
+    if (tube) {
+      buoyS = [];
+      for (let i = 0; i < n; i++) if (!nearTube(s0 + i * sp, FUNNEL + 3, 12)) buoyS.push(s0 + i * sp);
+      n = buoyS.length;
+    }
     fieldRed = n > 0 ? makeBuoyField(P.buoyRed || 0xf0433a, n, root) : null;
     fieldYellow = n > 0 ? makeBuoyField(P.buoyYellow || 0xffd23f, n, root) : null;
     C.buoys = [];
     for (let side = -1; side <= 1; side += 2) {
       for (let i = 0; i < n; i++) {
-        const s = s0 + i * sp;
+        const s = buoyS ? buoyS[i] : s0 + i * sp;
         trackToWorld(s, side * HALF, P2);
         C.buoys.push({
           side, s, idx: i, field: side < 0 ? fieldRed : fieldYellow,
@@ -1993,6 +2247,7 @@
       pontoon.rotation.y = C.startYaw;
     }
     root.add(pontoon);
+    abyssRT = tube ? [arch, pontoon, vortex.group] : null;
 
     // --- spots pour sealife : baleine (1) et dauphins (3–5) sur lignes droites ---
     C.whaleSpots = [];
@@ -2001,7 +2256,7 @@
     let bestW = null;
     for (const st of sts) {
       for (let s = st[0] + 20; s <= st[1] - 20 && !bestW; s += 8) {
-        if (s < 80 || s > C.finishS - 40) continue;
+        if (s < 80 || s > C.finishS - 40 || nearTube(s, 110, 45)) continue;
         for (const sx of [1, -1]) {
           const lat = sx * Math.max(32, HALF + 16);
           trackToWorld(s, lat, P2);
@@ -2019,7 +2274,7 @@
     }
     if (bestW) C.whaleSpots.push(bestW);
     const cand = [];
-    for (const st of sts) for (let s = st[0] + 15; s <= st[1] - 15; s += 10) if (s > 80 && s < C.finishS - 40 && sFree(s, 10, ['gate', 'jump'])) cand.push(s);
+    for (const st of sts) for (let s = st[0] + 15; s <= st[1] - 15; s += 10) if (s > 80 && s < C.finishS - 40 && sFree(s, 10, ['gate', 'jump']) && !nearTube(s, 90, 20)) cand.push(s);
     const want = Math.min(5, Math.max(3, Math.round(C.finishS / 400)));
     for (let k = 0; k < want && cand.length; k++) {
       const target = ((k + 0.5) / want) * C.finishS;
@@ -2039,6 +2294,12 @@
       width: isRiver ? 2 * (riverHW(C.finishS * 0.5) || 50) : isSlide ? 2 * slide.UW : WIDTH,
       river: isRiver,
       slide: isSlide,
+      tubes: tube ? tube.tubes.map((t) => { // minicarte : portions sous la mer
+        const pts = [], q = new V3();
+        for (let s = t.s0; s < t.s1; s += 8) { C.pointAt(s, q); pts.push({ x: q.x, z: q.z }); }
+        C.pointAt(t.s1, q); pts.push({ x: q.x, z: q.z });
+        return { pts };
+      }) : null,
       falls: isRiver ? river.falls.map((F) => ({ x: F.x, z: F.z, dirX: F.dirX, dirZ: F.dirZ, halfWidth: F.hw })) : isSlide ? slide.cascades.map((F) => ({ x: F.x, z: F.z, dirX: F.dirX, dirZ: F.dirZ, halfWidth: F.halfWidth })) : [],
       islands: C.islands.map((i) => ({ x: i.x, z: i.z, r: i.radius })),
       whirlpools: C.whirlpools,
@@ -2249,6 +2510,7 @@
     }
     disposeRiver();
     disposeSlide();
+    disposeTube();
     disposeFree();
     disposeRe();
     if (C.root) disposeRoot(C.root);
@@ -2267,14 +2529,16 @@
     if (def.slide && TT.Slide) setupSlide(def);
     if (def.re && TT.Re && TT.Re.prepare) TT.Re.prepare(def);
     buildTrack(def);
+    if (def.tubes) setupTube(def);
     C.startYaw = def.re ? Math.atan2(-TX[0], -TZ[0]) : 0; // île de Ré : départ cap à l'est (grille tournée)
     vortexS = C.finishS + (def.vortexAfter || VORTEX_AFTER);
     C.pointAt(vortexS, C.vortexPosition);
     if (def.river) setupRiver(def);
     else if (TT.Water && TT.Water.setFalls) TT.Water.setFalls([]);
     C.vortexPosition.y = river ? baseLevel(C.vortexPosition.x, C.vortexPosition.z) : 0;
-    if (TT.Physics && TT.Physics.setBanks) TT.Physics.setBanks(river ? skiBank : slide ? slide.bank : null);
-    if (TT.Water && TT.Water.setSurfaceProvider) TT.Water.setSurfaceProvider(slide ? slide.provider : null);
+    if (TT.Physics && TT.Physics.setBanks) TT.Physics.setBanks(river ? skiBank : slide ? slide.bank : tube && typeof tube.bank === 'function' ? tube.bank : null);
+    if (TT.Physics && TT.Physics.setTube) TT.Physics.setTube(tube);
+    if (TT.Water && TT.Water.setSurfaceProvider) TT.Water.setSurfaceProvider(slide ? slide.provider : tube ? tube.provider : null);
     const root = new THREE.Group();
     root.name = 'TT.Course';
     C.root = root;
@@ -2284,6 +2548,7 @@
       buildRiverDecor(root);
     }
     if (slide) { slideScene = scene; buildSlideDecor(scene, root, def); }
+    if (tube) buildTubeDecor(scene, root);
     if (def.re) buildRe(scene, root);
     if (scene) scene.add(root);
     C.built = true;
@@ -2690,7 +2955,7 @@
         const d0 = (st.px - gx) * tx + (st.pz - gz) * tz;
         const d1 = (sp.x - gx) * tx + (sp.z - gz) * tz;
         const mx = sp.x - st.px, mz = sp.z - st.pz;
-        if (d0 < 0 && d1 >= 0 && mx * mx + mz * mz < 900) {
+        if (d0 < 0 && d1 >= 0 && mx * mx + mz * mz < 900 && !(tube && Math.abs(sp.y - g.position.y) > 14)) { // niveau 10 : pas par-dessus, en surface
           const u = d0 / (d0 - d1);
           const ix = st.px + mx * u, iz = st.pz + mz * u;
           const side = (ix - gx) * -tz + (iz - gz) * tx;
@@ -2718,7 +2983,7 @@
           const sh = r.pub.position;
           const dx = sp.x - sh.x, dz = sp.z - sh.z;
           const d2 = dx * dx + dz * dz;
-          if (d2 >= SHARK_R * SHARK_R || sp.y > sh.y + 1.6) continue; // on peut sauter par-dessus !
+          if (d2 >= SHARK_R * SHARK_R || sp.y > sh.y + 1.6 || (tube && sp.y < sh.y - 4)) continue; // on peut sauter par-dessus !
           const d = Math.sqrt(d2) || 1e-3;
           const nx = dx / d, nz = dz / d;
           // vrai ralentissement (sans arrêt net) + petite vrille douce ; aucune pénalité de temps
@@ -2772,7 +3037,7 @@
           if (typeof ski.boostKick === 'function') ski.boostKick(RAMP_PAD_DV, RAMP_BOOST_CAP, strength);
         } else {
           const along = dx * p.tx + dz * p.tz, side = dx * -p.tz + dz * p.tx;
-          if (along > p.hz || along < -p.hz || side > p.hx || side < -p.hx || sp.y > p.pub.position.y + 1.4) continue;
+          if (along > p.hz || along < -p.hz || side > p.hx || side < -p.hx || sp.y > p.pub.position.y + 1.4 || (tube && sp.y < p.pub.position.y - 4)) continue;
           ski.boost = Math.max(ski.boost || 0, 1.8);
           strength = 0.75;
           if (typeof ski.boostKick === 'function') ski.boostKick(PAD_DV, BOOST_CAP, strength);
@@ -2790,7 +3055,7 @@
         const dx = sp.x - bp.x, dz = sp.z - bp.z;
         if (dx > rr || dx < -rr || dz > rr || dz < -rr) continue;
         const d2 = dx * dx + dz * dz;
-        if (d2 >= rr * rr || sp.y > bp.y + 2.5) continue;
+        if (d2 >= rr * rr || sp.y > bp.y + 2.5 || (tube && sp.y < bp.y - 4)) continue;
         const d = Math.sqrt(d2) || 1e-3;
         const nx = dx / d, nz = dz / d;
         const fresh = st.boatCD[i] <= 0;
@@ -2815,7 +3080,14 @@
         const rr = 2.3;
         if (dx > rr || dx < -rr || dz > rr || dz < -rr) continue;
         const d2 = dx * dx + dz * dz;
-        if (d2 >= rr * rr || sp.y > 7) continue;
+        if (d2 >= rr * rr || sp.y > p.y + 7 || (tube && sp.y < p.y - 4)) continue;
+        if (p.side) { // tube : le pilier est contre le verre → il renvoie doucement vers le milieu, sans arrêter
+          const T = pr.tangent, nx = T.z * p.side, nz = -T.x * p.side, vn = ski.velocity ? ski.velocity.x * nx + ski.velocity.z * nz : 0;
+          const pen = Math.min(0.12, rr - Math.sqrt(d2));
+          sp.x += nx * pen; sp.z += nz * pen;
+          if (vn < 1.5 && ski.velocity) { ski.velocity.x += nx * (1.5 - vn); ski.velocity.z += nz * (1.5 - vn); }
+          continue;
+        }
         const d = Math.sqrt(d2) || 1e-3;
         const fresh = st.pillarCD <= 0;
         const vin = softBounce(ski, dx / d, dz / d, rr - d, fresh ? 0.9 : 1, fresh ? 1.2 : 0.2);
@@ -2878,7 +3150,7 @@
         const w = wp[k];
         const dx = p.x - w.x, dz = p.z - w.z;
         const d2 = dx * dx + dz * dz;
-        if (d2 >= w.radius * w.radius) continue;
+        if (d2 >= w.radius * w.radius || (tube && p.y < -6)) continue;
         const d = Math.sqrt(d2) || 1e-3;
         const f = 1 - d / w.radius;
         const g = Math.pow(f, 0.7);

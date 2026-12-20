@@ -1,6 +1,9 @@
 // TOUTATOUR — paroles des personnages (créatures du niveau 8, figurants de l'île de Ré). Bulle BD + synthèse fr-FR.
 // Une seule voix à la fois, une phrase toutes les ~8 s par créature ; dialogues enchaînés (A, B, A…), la réplique
 // précédente reste affichée en 2e bulle atténuée. Sans speechSynthesis, sans voix française ou son coupé : la bulle seule.
+// Options par réplique (niveau 10) : voice (RegExp : voix française préférée si l'appareil l'a), delay (ms avant la voix, le temps
+// d'une signature sonore), hold (ms d'affichage minimal), onStart (appelé quand la réplique apparaît), hud (bulle tenue
+// dans la zone libre du HUD : sous le nom du niveau, entre les panneaux de gauche et le classement).
 // iOS : unlock() au premier geste. Ancrage : un Object3D (bouche / tête) ou une position monde {x, y, z}.
 (function () {
   'use strict';
@@ -83,6 +86,25 @@
     return best;
   }
 
+  // voix française dont le nom correspond (fr-FR d'abord), sinon la voix habituelle ; résultat mémorisé
+  const named = new Map();
+  function voiceFor(re) {
+    if (!re) return voice;
+    if (named.has(re)) return named.get(re) || voice;
+    const ss = window.speechSynthesis;
+    const list = (ss && ss.getVoices && ss.getVoices()) || [];
+    if (!list.length) return voice; // pas encore chargées : on réessaiera
+    let best = null, bs = 0;
+    for (let i = 0; i < list.length; i++) {
+      const lang = (list[i].lang || '').toLowerCase().replace('_', '-');
+      if (lang.indexOf('fr') !== 0 || !re.test(list[i].name || '')) continue;
+      const s = lang === 'fr-fr' ? 2 : 1;
+      if (s > bs) { bs = s; best = list[i]; }
+    }
+    named.set(re, best);
+    return best || voice;
+  }
+
   function voiceOn() {
     if (muted || paused || noFrench) return false;
     try { if (TT.Audio && TT.Audio.muted) return false; } catch (e) {}
@@ -111,6 +133,23 @@
       const r = list[i].getBoundingClientRect();
       if (r.width > 0 && r.height > 0) avoid.push(r);
     }
+  }
+
+  // zone libre du HUD (px), relevée à chaque réplique qui la demande (opt.hud)
+  const free = { l: 0, r: 0, t: 0 };
+  function scanHud() {
+    free.l = 0; free.r = window.innerWidth; free.t = 0;
+    const box = (sel, f) => {
+      const list = document.querySelectorAll(sel);
+      for (let i = 0; i < list.length; i++) { const r = list[i].getBoundingClientRect(); if (r.width > 0 && r.height > 0) f(r); }
+    };
+    box('#tt-race .tt-hud-mq .tt-mq, #tt-race .tt-hud-mq .tt-lvl', (r) => { free.t = Math.max(free.t, r.bottom + 4); });
+    box('#tt-race .tt-timebox > *', (r) => { if (r.bottom > free.t) free.l = Math.max(free.l, r.right + 6); });
+    box('#tt-race .tt-rank', (r) => { if (r.bottom > free.t) free.r = Math.min(free.r, r.left - 6); });
+  }
+  function keepFree(b) {
+    b.y = Math.max(b.y, free.t + b.h * 1.18);
+    if (free.r - free.l >= b.w) b.x = Math.max(free.l + b.w * 0.5, Math.min(free.r - b.w * 0.5, b.x));
   }
 
   // la bulle (centre bas x, y) recouvre un bouton : on la décale vers le centre, sinon en dessous
@@ -157,8 +196,18 @@
     show(0, item.text);
     if (prev) show(1, prev.text);
     scanAvoid();
+    if (item.hud) scanHud();
     hideAt = 0;
     safeAt = 0;
+    item.goAt = 0;
+    if (item.onStart) { try { item.onStart(item.obj); } catch (e) {} }
+    if (item.delay) { item.goAt = now + item.delay; return; } // la voix part dans update()
+    utter(item);
+  }
+
+  function utter(item) {
+    const now = performance.now();
+    item.goAt = 0;
     const ss = window.speechSynthesis;
     if (!voiceReady && ss) pickVoice();
     if (!voiceOn() || !ss || typeof ss.speak !== 'function') {
@@ -172,10 +221,11 @@
     u.pitch = Math.max(0, Math.min(2, item.pitch || PITCH));
     u.rate = rate;
     u.volume = 1;
-    if (voice) u.voice = voice;
+    const vo = voiceFor(item.voice);
+    if (vo) u.voice = vo;
     item.u = u; // garde l'énoncé vivant (sinon Chrome peut le ramasser avant onend)
     // la bulle reste lisible même si la synthèse finit tout de suite (Chrome headless, pas de voix)
-    const minShow = item.dlg ? 1300 : 2400;
+    const minShow = item.hold || (item.dlg ? 1300 : 2400);
     u.onend = u.onerror = () => {
       if (current !== item || item.cut) return;
       const t = performance.now();
@@ -194,7 +244,8 @@
   }
 
   function mkItem(obj, text, opt, dlg) {
-    return { obj: obj, text: String(text), pitch: opt && opt.pitch, rate: opt && opt.rate, dy: opt && opt.dy, dlg: dlg || 0, shown: 0, u: null, cut: false };
+    return { obj: obj, text: String(text), pitch: opt && opt.pitch, rate: opt && opt.rate, dy: opt && opt.dy, dlg: dlg || 0, shown: 0, u: null, cut: false,
+      voice: opt && opt.voice, delay: (opt && opt.delay) || 0, hold: (opt && opt.hold) || 0, onStart: opt && opt.onStart, hud: !!(opt && opt.hud), goAt: 0 };
   }
 
   // obj : Object3D (ou {x, y, z} en coordonnées monde) ; opt : { force, cooldown, pitch, rate, dy }
@@ -262,6 +313,7 @@
     if (!current) return;
     if (paused) { reset(); return; }
     const now = performance.now();
+    if (current.goAt && now >= current.goAt) utter(current);
     if ((hideAt && now > hideAt) || (safeAt && now > safeAt)) {
       finish();
       if (!current) return; // sinon la réplique suivante est placée tout de suite (pas d'image à l'ancienne place)
@@ -272,6 +324,8 @@
     const okA = place(0, current, camera);
     const okB = !!(prev && B[1] && place(1, prev, camera));
     const b = B[1];
+    if (okA && current.hud) keepFree(a);
+    if (okB && prev.hud) keepFree(b);
     // la bulle précédente chevauche la nouvelle, ou cache celui qui parle (juste sous la pointe) :
     // on la pousse sur le côté (le sien), sinon au-dessus
     if (okA && okB) {
@@ -303,6 +357,7 @@
       // la réplique en cours finit en bulle seule (le reste du dialogue aussi)
       current.cut = true;
       stopSpeech();
+      current.goAt = 0;
       safeAt = 0;
       hideAt = Math.max(performance.now() + 900, current.shown + holdMs(current.text));
     }
@@ -339,7 +394,7 @@
 
   if (window.speechSynthesis) {
     pickVoice();
-    window.speechSynthesis.addEventListener('voiceschanged', pickVoice);
+    window.speechSynthesis.addEventListener('voiceschanged', () => { named.clear(); pickVoice(); });
   }
 
   TT.Talk = {

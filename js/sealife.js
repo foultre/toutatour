@@ -71,7 +71,11 @@
     }
     return L;
   }
+  // Haute mer (level.deep, niveau 10) : aucun fond. Le sable et son décor sont masqués, la faune de surface flotte dans le bleu.
+  let DEEP = false;
+  const DEEP_Y = -400;
   function floorY(x, z) {
+    if (DEEP) return DEEP_Y;
     const b = floorBase(x, z);
     return b + (LAGOON_Y - b) * lagoonAt(x, z);
   }
@@ -2090,6 +2094,10 @@ void main() {
     const def = P.def, R = def.R, arr = P.mesh.instanceMatrix.array;
     if (!P.inited) scatter(P, camX, camZ);
     const kind = def.kind || 'free';
+    if (DEEP && kind === 'bottom') { // pas de fond : pas d'animaux de fond
+      for (let i = 0; i < P.cap; i++) zeroM(arr, (P.start + i) * 16);
+      return;
+    }
     if (P.school) {
       for (let k = 0; k < P.ns; k++) {
         const ph = P.cph[k];
@@ -2561,6 +2569,11 @@ void main() {
   // --- poissons volants ---
   const FLY_N = 12;
   const fly = { on: false, t: 0, x: new Float32Array(FLY_N), y: new Float32Array(FLY_N), z: new Float32Array(FLY_N), vx: new Float32Array(FLY_N), vy: new Float32Array(FLY_N), vz: new Float32Array(FLY_N), delay: new Float32Array(FLY_N), glide: new Float32Array(FLY_N), st: new Uint8Array(FLY_N) };
+  // joueur dans un tube, ou qui va y entrer (entonnoir) pendant le spectacle : pas de dauphins ni de poissons volants
+  function tubeAhead(T) {
+    for (let i = 0; i < T.tubes.length; i++) if (PL.s > T.tubes[i].s0 - 150 && PL.s < T.tubes[i].s1 + 4) return true;
+    return false;
+  }
   function startFly() {
     if (RIVER) return false;
     let px, pz, tx, tz;
@@ -2940,9 +2953,11 @@ void main() {
     else buildBed();
     return true;
   }
+  const BED_ONLY = ['sand', 'rocks', 'corals', 'kelp', 'small', 'seahorse'];
   function applyRiverVis() {
     const sea = !RIVER;
     for (const k of SEA_ONLY) if (M[k]) M[k].visible = sea;
+    if (DEEP) for (const k of BED_ONLY) if (M[k]) M[k].visible = false;
     if (RIVER) {
       if (M.whale) M.whale.visible = false;
       if (M.spout) M.spout.visible = false;
@@ -3123,6 +3138,9 @@ void main() {
     skyName = typeof level.sky === 'string' ? level.sky : levelId === 4 ? 'storm' : levelId === 5 ? 'sunset' : 'day';
     const wasRiver = RIVER;
     RIVER = !!level.river;
+    DEEP = !!level.deep;
+    canalHide = false;
+    if (M.turtle) M.turtle.visible = true;
     if (RIVER) ensureRiver();
     if (RIVER !== wasRiver || RIVER) {
       // repart d'une répartition propre autour de la caméra (pas d'état résiduel d'un mode à l'autre)
@@ -3453,9 +3471,32 @@ void main() {
   // Toboggan du niveau 7 : la surface du canal (hauteur, pente, relevé) vient de slide.locate.
   function slideOf() {
     const C = TT.Course;
+    if (tubeInfo()) return inTube() ? C.tubeChannel(PL.s) : null; // dans un tube : le tube est le canal
     if (!C || !C.isSlide || !C.isSlide()) return null;
     const S = C.slideInfo && C.slideInfo();
     return S && S.locate && S.pointAt ? S : null;
+  }
+  // Tubes sous-marins (niveau 10) : objet TT.Tube, et le joueur est-il dedans ?
+  function tubeInfo() {
+    const C = TT.Course;
+    return C && C.isTube && C.isTube() ? C.tubeInfo() : null;
+  }
+  const _tubeLo = { i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 };
+  function inTube() {
+    const T = tubeInfo();
+    return !!(T && PL.ok && T.locate(PL.x, PL.y, PL.z, _tubeLo));
+  }
+  // faune de surface qui passerait à l'intérieur d'un tube (près des embouchures) : pas dessinée
+  function cullInTube(camera) {
+    const T = tubeInfo();
+    if (!T || !camera) return;
+    for (const P of pops) {
+      const arr = P.mesh.instanceMatrix.array;
+      for (let i = 0; i < P.cap; i++) {
+        const o = (P.start + i) * 16;
+        if (arr[o + 15] !== 0 && T.locate(arr[o + 12], arr[o + 13], arr[o + 14], _tubeLo)) zeroM(arr, o);
+      }
+    }
   }
   function canalNow() {
     const S = slideOf();
@@ -3545,7 +3586,7 @@ void main() {
   }
   // Départ en amont, sur la surface, hors champ (la caméra est derrière le nageur, qui regarde l'aval).
   function slideCallSpawn(G, S) {
-    const spawnS = Math.max(S.s0 + 6, Math.min(PL.s - 42, PL.s - 8));
+    const spawnS = Math.max(S.s0 + 6, Math.min(PL.s - 42, PL.s - 8)); // toboggan ou tube : en amont
     S.pointAt(spawnS, _gtP);
     S.tangentAt(spawnS, _gtT);
     let side = 1;
@@ -3649,6 +3690,7 @@ void main() {
     }
     gtFrame();
     const canal = canalNow();
+    if (canal && tubeInfo()) gtBoot = 0; // à la sortie du tube, de nouvelles tortues sont posées devant le joueur
     if (canal) notePlayerS(dt);
     // Sur le canal on n'allume pas les tortues ambiantes (seule l'appelée). Au lac, le boot
     // ne reprend pas une tortue déjà montée ou en train d'arriver.
@@ -3872,7 +3914,8 @@ void main() {
 
     // Toboggan, avant le lac : pas de poissons, baleine, dauphins. La tortue appelée, oui.
     readPlayer(racers, camera);
-    if (canalNow()) {
+    const TB = tubeInfo();
+    if (TB ? PL.ok && PL.y < (canalHide ? -20 : -23) : canalNow()) { // tube : seulement au fond (deep_life.js prend le relais)
       concealAmbient();
       updateGiants(dt, t);
       U.light.value.lerp(lightTarget, 1 - Math.exp(-2 * dt));
@@ -3882,15 +3925,18 @@ void main() {
 
     const islChanged = refreshIslands();
     refreshNearIslands();
-    M.sand.material.uniforms.uOrigin.value.set(Math.round(camX / 4) * 4, 0, Math.round(camZ / 4) * 4);
-    for (const L of lattices) updateLattice(L, islChanged);
+    if (!DEEP) {
+      M.sand.material.uniforms.uOrigin.value.set(Math.round(camX / 4) * 4, 0, Math.round(camZ / 4) * 4);
+      for (const L of lattices) updateLattice(L, islChanged);
+    }
 
     for (const P of pops) updatePop(P, dt, t);
+    if (TB) cullInTube(camera);
 
     readPlayer(racers, camera);
     updateGiants(dt, t);
     if (!whale.placed || whale.ref !== (TT.Course && TT.Course.whaleSpots) || whale.len !== (TT.Course && TT.Course.length)) placeWhale(false);
-    const racing = PL.ok && PL.speed > 5 && (!courseOK() || (PL.s > 20 && PL.s < TT.Course.length - 160));
+    const racing = PL.ok && !(TB && tubeAhead(TB)) && PL.speed > 5 && (!courseOK() || (PL.s > 20 && PL.s < TT.Course.length - 160));
     if (racing && t >= nextShow) {
       const kind = Math.random() < 0.3 ? 'orca' : 'dolphin';
       if (startShow(kind)) nextShow = t + rr(18, 35);

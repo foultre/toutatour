@@ -589,6 +589,19 @@ kbd.tt-key{display:inline-flex;align-items:center;justify-content:center;min-wid
 .tt-lv.roam{background:linear-gradient(135deg,#fff1c9,#c5f3ff 58%,#8fd4ff)}
 .tt-lv.roam .no{background:linear-gradient(#ffe27a,#5ec8f0)}
 .tt-lv.roam.sel{background:linear-gradient(135deg,#fff6d2,#e7f9ff)}
+/* niveau 10 : tunnel des abysses (tube annelé, pieuvre et baudroie dans le bleu profond) */
+.tt-lv.abyss{color:#fff;background:linear-gradient(180deg,#2f9fe0 0 7%,#1663b8 20%,#0c3a86 58%,#07184a)}
+.tt-lv.abyss.sel{background:linear-gradient(180deg,#55c3f5 0 7%,#1f7fd6 22%,#1550aa 60%,#0d2a70)}
+.tt-lv.abyss>*{position:relative}
+.tt-lv.abyss .art{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.tt-lv.abyss .art svg{position:absolute;right:0;bottom:0;width:100%;height:100%;display:block}
+.tt-lv.abyss .nm,.tt-lv.abyss .sb{color:#fff;text-shadow:var(--ol-sm)}.tt-lv.abyss .sb{opacity:.95}
+.tt-lv.abyss .stars .off{opacity:.35}
+.tt-lv.abyss .meta{color:#fff;text-shadow:var(--ol-sm)}.tt-lv.abyss .rec{text-shadow:none}
+.tt-lv.abyss .no{background:radial-gradient(circle at 50% 50%,#1b7fd2 0 38%,transparent 39%),repeating-radial-gradient(circle at 50% 50%,#bff0ff 0 2px,#4fb4ea 2px 6px);font-size:25px}
+.tt-lv.abyss .tt-new{position:absolute}
+.tt-lv.abyss .lure{animation:tt-lure 1.4s ease-in-out infinite alternate}
+@keyframes tt-lure{from{opacity:.35}to{opacity:1}}
 .tt-lv.space.locked{filter:grayscale(.6) brightness(.9)}
 @media (min-width:760px) and (min-height:700px){.tt-lvl-grid{max-width:1040px;gap:18px 16px;padding-top:14px}.tt-lv{padding:14px 16px 14px 14px}.tt-lv .no{width:62px;height:62px;font-size:32px}.tt-lv .stars .tt-ic{font-size:19px}}
 @media (max-width:559px){
@@ -1200,6 +1213,13 @@ ${L} .tt-cw.go .tt-cn{font-size:44px}
 ${L} .tt-cdtitle,${L} .tt-cdtitle.welcome{top:calc(var(--sat) + 100px)}
 /* grands écrans (iPad, ordinateur) : badge NOUVEAU dans l'espacement, accueil sous l'enseigne, boutons contextuels sur 2 lignes max */
 @media (min-width:760px) and (min-height:700px){#tt-ui .tt-lv .tt-new{top:-11px}}
+/* 10 niveaux : 3 colonnes sur grand écran (tout tient sans défiler), dernière carte seule au milieu */
+@media (min-width:1000px) and (min-height:521px){
+ #tt-ui .tt-lvl-grid{grid-template-columns:repeat(3,1fr);max-width:1180px;gap:18px 14px}
+ #tt-ui .tt-lv:last-child:nth-child(odd){grid-column:auto;justify-self:stretch;width:auto}
+ #tt-ui .tt-lv:last-child:nth-child(3n+1){grid-column:2}
+ #tt-ui .tt-lv{padding:12px 12px 12px 12px;gap:4px 10px}#tt-ui .tt-lv .nm{font-size:19px}#tt-ui .tt-lv .sb{font-size:13px}#tt-ui .tt-lv .no{width:54px;height:54px;font-size:27px}
+}
 #tt-ui:not(.tt-lowland) .tt-cdtitle.welcome{top:max(calc(var(--sat) + 150px),22%)}
 #tt-ui:not(.tt-lowland) .tt-ctx{flex-wrap:wrap;align-content:flex-start;max-height:120px}
 ${L} .tt-cdtitle .t,${L} .tt-cdtitle.welcome .t{font-size:20px;max-width:var(--ccw)}
@@ -1214,6 +1234,7 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
 @media (min-width:800px){
  ${L} .tt-lvl-grid{grid-template-columns:repeat(3,1fr);column-gap:8px}
  ${L} .tt-lvl-grid .tt-lv:last-child:nth-child(odd){grid-column:auto;justify-self:stretch;width:auto}
+ ${L} .tt-lvl-grid .tt-lv:last-child:nth-child(3n+1){grid-column:2}
  ${L} .tt-lv .nm{font-size:14.5px}
 }
 `;
@@ -2484,7 +2505,7 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
     bg.width = cv.width;
     bg.height = cv.height;
     MM.bg = bg;
-    drawMinimapBg(bg.getContext('2d'), { pts, islands, whirls, buoys, gates, cw, vp, tx, tz, last, slides: slidePts });
+    drawMinimapBg(bg.getContext('2d'), { pts, islands, whirls, buoys, gates, cw, vp, tx, tz, last, slides: slidePts, tubes: Array.isArray(ex.tubes) ? ex.tubes : null });
     H.mmWrap.classList.remove('empty');
     MM.last = 0;
     blitMinimap([]);
@@ -2593,6 +2614,26 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
     wob(poly, 0.6);
     g.stroke();
     g.setLineDash([]);
+
+    // tubes sous-marins (niveau 10) : ruban bleu nuit à anneaux blancs par-dessus le couloir
+    if (m.tubes) m.tubes.forEach((t) => {
+      const p = t.pts.map((q) => [mx(q.x), mz(q.z)]);
+      const line = (col, lw) => {
+        g.beginPath();
+        p.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.stroke();
+      };
+      const lw = Math.max(compact ? 5.5 : 7, 19 * scale);
+      g.lineCap = 'butt';
+      line(INK, lw + 2.4);
+      line('#1f6fd0', lw);
+      g.setLineDash([1.4, compact ? 3.4 : 4.2]);
+      line('rgba(225,248,255,.9)', lw);
+      g.setLineDash([]);
+      g.lineCap = 'round';
+    });
 
     // îles : contour tremblé, remplissage pêche, hachures
     m.islands.forEach((o) => {
@@ -3180,6 +3221,29 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
   }
 
   // ---------------------------------------------------------------- niveaux
+  // carte du niveau 10 : tube transparent à anneaux, petit jet ski dedans, pieuvre et baudroie à lanterne autour
+  const ABYSS_SVG = (function () {
+    let rings = '';
+    for (let i = 0; i <= 11; i++) { // anneaux le long de l'arc du tube (M -10 22 C 70 34, 120 74, 330 66)
+      const t = 0.06 + i * 0.08, u = 1 - t;
+      const x = u * u * u * -10 + 3 * u * u * t * 70 + 3 * u * t * t * 120 + t * t * t * 330;
+      const y = u * u * u * 22 + 3 * u * u * t * 34 + 3 * u * t * t * 74 + t * t * t * 66;
+      const dx = 3 * u * u * 80 + 6 * u * t * 50 + 3 * t * t * 210, dy = 3 * u * u * 12 + 6 * u * t * 40 + 3 * t * t * -8;
+      rings += '<ellipse cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" rx="4.5" ry="15" transform="rotate(' + ((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1) + ' ' + x.toFixed(1) + ' ' + y.toFixed(1) + ')" fill="none" stroke="#d8f7ff" stroke-opacity=".5" stroke-width="1.6"/>';
+    }
+    const d = 'M -10 22 C 70 34, 120 74, 330 66';
+    return '<svg viewBox="0 0 320 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+      '<path d="' + d + '" fill="none" stroke="#8fe4ff" stroke-opacity=".28" stroke-width="30"/>' +
+      '<path d="' + d + '" fill="none" stroke="#2f8fe0" stroke-opacity=".55" stroke-width="25"/>' +
+      '<path d="M -10 30 C 70 42, 120 82, 330 74" fill="none" stroke="#63d8ff" stroke-opacity=".6" stroke-width="9"/>' + rings +
+      // jet ski
+      '<g transform="translate(176 62)"><path d="M-11 4 Q-4 -3 4 -2 L13 2 Q9 8 -8 8 Z" fill="#ffd23f" stroke="#1d1a2e" stroke-width="1.5"/><circle cx="-1" cy="-8" r="3.6" fill="#ffcf9e" stroke="#1d1a2e" stroke-width="1.3"/><path d="M-1 -4 L-2 1 M-1 -3 L5 -2" stroke="#f0433a" stroke-width="3" stroke-linecap="round"/><g fill="#eafcff"><circle cx="-16" cy="3" r="2"/><circle cx="-21" cy="0" r="1.5"/><circle cx="-25" cy="4" r="1.2"/></g></g>' +
+      // pieuvre
+      '<g transform="translate(232 33) scale(.92)" stroke="#1d1a2e" stroke-width="1.5"><path d="M-12 6 q-9 6 -14 2 M-8 9 q-6 10 -11 9 M-2 10 q-1 9 -4 12 M5 10 q4 8 2 12 M10 8 q8 6 12 3 M12 4 q8 0 11 -5" fill="none" stroke="#ff8fb8" stroke-width="5" stroke-linecap="round"/><path d="M-13 6 Q-15 -13 0 -14 Q15 -13 13 6 Q0 14 -13 6 Z" fill="#ff7aa8"/><circle cx="-5" cy="-3" r="4.2" fill="#fff"/><circle cx="5" cy="-3" r="4.2" fill="#fff"/><circle cx="-4" cy="-2" r="1.8" fill="#1d1a2e"/><circle cx="4" cy="-2" r="1.8" fill="#1d1a2e"/><path d="M-4 4 Q0 8 4 4" fill="none"/></g>' +
+      // baudroie à lanterne
+      '<g transform="translate(120 88)"><circle class="lure" cx="19" cy="-13" r="9" fill="#ffe98a" fill-opacity=".45"/><path d="M6 -7 Q12 -18 19 -13" fill="none" stroke="#1d1a2e" stroke-width="1.6"/><circle cx="19" cy="-13" r="3.6" fill="#fff3a0" stroke="#1d1a2e" stroke-width="1.2"/><path d="M-20 -4 L-12 0 L-20 6 Z" fill="#7a63d8" stroke="#1d1a2e" stroke-width="1.4"/><ellipse cx="0" cy="0" rx="13" ry="9" fill="#8f78ee" stroke="#1d1a2e" stroke-width="1.5"/><circle cx="6" cy="-3" r="2.2" fill="#fff" stroke="#1d1a2e" stroke-width="1"/><path d="M4 4 l2 -2 l2 2 l2 -2 l2 1" fill="none" stroke="#fff" stroke-width="1.5"/></g>' +
+      '<g fill="#bff0ff" fill-opacity=".8"><circle cx="96" cy="70" r="2"/><circle cx="90" cy="62" r="1.4"/><circle cx="290" cy="90" r="1.8"/><circle cx="30" cy="80" r="1.6"/></g></svg>';
+  })();
   const LV_COL = ['#2fb8d6', '#f08a6a', '#3fbf6a', '#8a63d2', '#ff8f3a', '#3f9f45'];
   // petit brachiosaure (carte du niveau rivière / dinosaures)
   const DINO_SVG =
@@ -3306,6 +3370,7 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
       const locked = !lvOpen(i);
       const dino = !!(L.river || L.sky === 'jungle');
       const space = !!(L.slide || L.sky === 'space');
+      const abyss = !!(L.tube || L.deep);
       const rec = Array.isArray(records) ? records[i] : records ? (records[L.id] != null ? records[L.id] : records[i]) : null;
       const diff = clamp(Math.round(L.difficulty || i + 1), 1, 5);
       const stars = h('div', 'stars');
@@ -3330,11 +3395,16 @@ ${L} .tt-lv:has(.tt-new) .meta>span:first-child{visibility:hidden}
         dn.innerHTML = DINO_SVG;
         no.appendChild(dn);
       }
-      const b = h('button', 'tt-lv' + (locked ? ' locked' : '') + (dino ? ' dino' : '') + (space ? ' space' : '') + (L.freeRoam ? ' roam' : ''), [
+      const b = h('button', 'tt-lv' + (locked ? ' locked' : '') + (dino ? ' dino' : '') + (space ? ' space' : '') + (abyss ? ' abyss' : '') + (L.freeRoam ? ' roam' : ''), [
         no,
         h('div', 'bd', [h('div', 'nm', L.name || 'Niveau ' + (i + 1)), h('div', 'sb', L.subtitle || ''), stars]),
         meta,
       ]);
+      if (abyss) {
+        const art = h('span', 'art');
+        art.innerHTML = ABYSS_SVG;
+        b.insertBefore(art, b.firstChild);
+      }
       if (L.isNew && !locked) b.appendChild(h('span', 'tt-new', 'NOUVEAU !'));
       b.type = 'button';
       b.setAttribute('role', 'radio');

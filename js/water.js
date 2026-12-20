@@ -990,7 +990,158 @@
     Water.underwaterColor.copy(colorFromHex(c.underwater != null ? c.underwater : UNDERWATER_HEX));
     uwFogCol.copy(colorFromHex(c.underFog != null ? c.underFog : UW_FOG_HEX));
     uwBgCol.copy(colorFromHex(c.underBg != null ? c.underBg : UW_BG_HEX));
+    uwFogBase.copy(uwFogCol);
+    uwBgBase.copy(uwBgCol);
   };
+  // Palette du niveau 10 (haute mer, tubes sous-marins) : bleu marine intense, brume bleu profond, jamais de sable.
+  Water.ABYSS_COLORS = { deep: 0x07357f, mid: 0x0d62b4, shallow: 0x35a8e0, underwater: 0x07305f, underFog: 0x0d5a94, underBg: 0x0b4d84 };
+  // ---------------------------------------------------------------------------
+  // Tubes sous-marins du niveau 10 (TT.Tube) : setTube(T | null).
+  //  - la nappe de mer est découpée à l'intérieur du verre (2 embouchures les plus proches de la caméra, T.cuts) ;
+  //  - l'abysse : dôme en dégradé (lueur turquoise en haut, bleu nuit en bas) à la place du disque de fond ;
+  //  - brume, voile et absorption adaptés : skis et pilotes restent lisibles à −40 m.
+  // null : rendu et paramètres d'origine, à l'identique.
+  // ---------------------------------------------------------------------------
+  let TUBE = null;
+  let tubeIn = 0; // 0..1 : caméra dans un tube
+  let savedUwParams = null;
+  let abyssDome = null;
+  const ABY = { // couleurs de l'abysse : près de la surface → au fond
+    top0: colorFromHex(0x63dcee), top1: colorFromHex(0x2fa4ea),
+    mid0: colorFromHex(0x1f8fd0), mid1: colorFromHex(0x0c4f9e),
+    low0: colorFromHex(0x06265c), low1: colorFromHex(0x070a30),
+  };
+  const ABU = {
+    uAbyTop: { value: ABY.top0.clone() }, uAbyMid: { value: ABY.mid0.clone() }, uAbyLow: { value: ABY.low0.clone() },
+    uAbyP: { value: new THREE.Vector4(0.0085, 0, 0, 0) }, // x = extinction / m, y = profondeur de la caméra, z = 1 : au fond, le dôme est plein
+  };
+  // ttAbyss(dir) : couleur de l'eau au loin ; ttSeaFog(col, P) : objet vu à travers l'eau (trajet immergé seulement)
+  const ABYSS_GLSL = `
+uniform vec3 uAbyTop;
+uniform vec3 uAbyMid;
+uniform vec3 uAbyLow;
+uniform vec4 uAbyP;
+vec3 ttAbyss(vec3 d) {
+  vec3 c = mix(uAbyMid, uAbyTop, smoothstep(0.02, 0.85, d.y));
+  return mix(c, uAbyLow, 1.0 - smoothstep(-0.55, 0.10, d.y));
+}
+float ttSeaFogK(vec3 P) {
+  float cy = cameraPosition.y;
+  float fr = cy < 0.0 ? (P.y < 0.0 ? 1.0 : cy / (cy - P.y)) : (P.y < 0.0 ? P.y / (P.y - cy) : 0.0);
+  float od = uAbyP.x * (length(P - cameraPosition) * fr + (cy < 0.0 ? 0.0 : 2.0 * max(-P.y, 0.0)));
+  return 1.0 - exp(-od * sqrt(od));
+}
+vec3 ttSeaFog(vec3 col, vec3 P) { return mix(col, ttAbyss(normalize(P - cameraPosition)), ttSeaFogK(P)); }
+`;
+  Water.abyssGLSL = { uniforms: ABU, pars: ABYSS_GLSL };
+
+  function buildAbyssDome() {
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 32, 20),
+      new THREE.ShaderMaterial({
+        uniforms: Object.assign({ uK: { value: 0 }, uLate: { value: 0 }, uTime: ensureUniforms().uTime }, ABU),
+        vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + position * 420.0, 1.0); }',
+        fragmentShader: `
+uniform float uK;
+uniform float uLate; // 1 : caméra sous la mer
+uniform float uTime;
+varying vec3 vD;
+${ABYSS_GLSL}
+void main() {
+  vec3 d = normalize(vD);
+  // moitié basse toujours pleine (vue à travers la mer) ; moitié haute : se remplit avec la profondeur, de l'horizon au zénith
+  float a = max(1.0 - smoothstep(-0.01, 0.02, d.y - uLate * 0.035), smoothstep(0.0, 0.35, uK * 1.35 - max(d.y, 0.0)));
+  if (a <= 0.004) discard;
+  vec3 c = ttAbyss(d);
+  // rais de lumière qui tombent de la surface
+  if (uK > 0.01) {
+    float az = atan(d.z, d.x);
+    float w = az * 9.0 + 0.6 * sin(az * 5.0 + uTime * 0.21);
+    float ray = smoothstep(0.55, 1.0, sin(w + uTime * 0.13)) * 0.6 + smoothstep(0.7, 1.0, sin(w * 2.31 - uTime * 0.19)) * 0.4;
+    c += (uAbyTop - c) * ray * 0.28 * uK * smoothstep(-0.28, 0.35, d.y) * (1.0 - smoothstep(0.75, 1.0, d.y));
+  }
+  gl_FragColor = vec4(c, a);
+}`,
+        // dans la file opaque (avant la nappe de mer) mais mélangé : CustomBlending sans « transparent »
+        blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+        side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
+      })
+    );
+    m.name = 'TT.Water.abyss';
+    m.frustumCulled = false;
+    m.renderOrder = -500;
+    m.userData.noUnderwater = true;
+    return m;
+  }
+
+  Water.setTube = function (T) {
+    const U = ensureUniforms();
+    const P = underwaterUniforms().ttUwParams.value;
+    TUBE = T && T.cuts && T.cuts.length ? T : null;
+    tubeIn = 0;
+    if (TUBE) {
+      if (!savedUwParams) savedUwParams = P.clone();
+      if (!abyssDome) abyssDome = buildAbyssDome();
+      if (sceneRef && abyssDome.parent !== sceneRef) sceneRef.add(abyssDome);
+    } else {
+      if (savedUwParams) P.copy(savedUwParams);
+      savedUwParams = null;
+      uwFogCol.copy(uwFogBase);
+      uwBgCol.copy(uwBgBase);
+      U.uTubeOn.value = 0;
+      if (Water.backdrop) Water.backdrop.visible = true;
+      if (abyssDome) {
+        if (abyssDome.parent) abyssDome.parent.remove(abyssDome);
+        abyssDome.geometry.dispose();
+        abyssDome.material.dispose();
+        abyssDome = null;
+      }
+    }
+    syncUnderwater(null);
+  };
+
+  // par image, caméra réellement rendue : embouchures proches, couleurs et paramètres selon la profondeur
+  function syncTube(c, depth) {
+    const U = Water.uniforms;
+    let a = -1, b = -1, da = Infinity, db = Infinity;
+    const L = TUBE.cuts;
+    for (let i = 0; i < L.length; i++) {
+      const dx = L[i].x - c.position.x, dz = L[i].z - c.position.z, d = dx * dx + dz * dz;
+      if (d < da) { b = a; db = da; a = i; da = d; } else if (d < db) { b = i; db = d; }
+    }
+    for (let j = 0; j < 2; j++) {
+      const i = j ? b : a;
+      if (i < 0) { U.uTubeA.value[j].set(0, 0, 0, -1); U.uTubeB.value[j].set(60, 0, 0, 0); continue; }
+      const m = L[i];
+      U.uTubeA.value[j].set(m.x, m.z, m.dx, m.dz);
+      U.uTubeB.value[j].set(m.E, m.g, m.k, TUBE.R);
+    }
+    U.uTubeOn.value = 1;
+    tubeIn = TUBE.insideK(c.position);
+    const k = TT.smoothstep(0, 9, depth); // mêmes teintes que le fond de deep_life.js, plein à 8 m
+    ABU.uAbyTop.value.copy(ABY.top0).lerp(ABY.top1, k);
+    ABU.uAbyMid.value.copy(ABY.mid0).lerp(ABY.mid1, k);
+    ABU.uAbyLow.value.copy(ABY.low0).lerp(ABY.low1, k);
+    ABU.uAbyP.value.y = depth;
+    uwFogCol.copy(ABU.uAbyMid.value);
+    uwBgCol.copy(ABU.uAbyMid.value);
+    // absorption des matériaux ordinaires : x / m de profondeur, y / m de distance, z teinte minimale, w saturation
+    const q = savedUwParams;
+    uwUniforms.ttUwParams.value.set(0.05 + (0.005 - 0.05) * tubeIn, 0.004, 0.05 + (0.02 - 0.05) * tubeIn, q.w + (0.35 - q.w) * tubeIn);
+    if (Water.backdrop) Water.backdrop.visible = false;
+    if (abyssDome) {
+      const K = depth > 0 ? TT.smoothstep(0, 0.6, depth) * (1 - tubeIn) + TT.smoothstep(3, 26, depth) * tubeIn : 0; // dans le tube : le ciel reste visible par la sortie
+      abyssDome.material.uniforms.uK.value = K;
+      ABU.uAbyP.value.z = TT.smoothstep(0.12, 0.3, K);
+      // sous l'eau : dessiné après les objets opaques, il couvre tout ce qui est au-delà de 420 m (nuages, îles)
+      const late = depth > 0.3;
+      abyssDome.material.uniforms.uLate.value = TT.smoothstep(0.2, 1.2, depth);
+      abyssDome.renderOrder = late ? 900 : -500;
+      abyssDome.material.depthTest = late;
+      abyssDome.visible = true;
+    }
+  }
+
   // Échelle du clapot imposée (rivière : petit clapot) ; null = automatique (suit la houle, plancher 0,85).
   Water.setChopScale = function (k) {
     CHOP_FORCE = typeof k === 'number' && k >= 0 && k < 3 ? k : null;
@@ -1606,9 +1757,12 @@ uniform float uUnder;     // 0 au-dessus, 1 caméra pleinement sous la surface
 uniform vec4 uMark[${MAXMK}];  // repères au sol : x, z, rayon, intensité (0 = éteint)
 uniform vec4 uFlash;      // lueur d'un feu d'artifice : x, z, rayon, intensité
 uniform vec3 uFlashCol;
+uniform int uTubeOn;      // niveau 10 : 1 = découpe des tubes + abysse
+uniform vec4 uTubeA[2];   // embouchure : x, z, direction vers l'intérieur du tube
+uniform vec4 uTubeB[2];   // raccord de pente E, pente g, courbure, rayon
 varying vec2 vGrid;
 varying vec3 vWorld;
-
+${ABYSS_GLSL}
 uniform vec3 uDeep;
 uniform vec3 uMid;
 uniform vec3 uShallow;
@@ -1694,6 +1848,38 @@ void main() {
   vec2 p = vWorld.xz;
   float t = uTime;
   float px = max(length(fwidth(p)), 0.002); // taille d'un pixel au sol (m)
+
+  // --- tubes du niveau 10 : intérieur du verre découpé, collerette d'écume autour (même profil que tube.js) ---
+  bool tubeCut = false;
+  float tubeFoam = 0.0;
+  if (uTubeOn > 0) {
+    for (int i = 0; i < 2; i++) {
+      vec4 A = uTubeA[i];
+      vec4 B = uTubeB[i];
+      vec2 q = p - A.xy;
+      float u = dot(q, A.zw);
+      if (B.w <= 0.0 || u < -3.0 || u > 105.0) continue;
+      float lat = dot(q, vec2(-A.w, A.z)) - 0.5 * B.z * u * u;
+      float us = max(u, 0.0);
+      float W = us < B.x ? -B.y * us * us / (2.0 * B.x) : -B.y * (us - 0.5 * B.x);
+      float r = length(vec2(lat, vWorld.y - W - 3.5));
+      if (r < B.w - 0.04) { // dans le verre : découpé après un seuil d'écume qui cache le raccord avec l'eau du tube
+        if (u > 0.35) { tubeCut = true; break; }
+        float ns = ttNoise(p * 0.8 + vec2(t * 0.6, t * 0.4));
+        tubeFoam = max(tubeFoam, smoothstep(-px, px, u + 0.6 + 1.6 * ns));
+        continue;
+      }
+      float e = (r - B.w) / clamp(abs(lat) / max(r, 0.1), 0.35, 1.0);
+      if (e < 7.0) {
+        float nt = ttNoise(p * 0.55 + vec2(t * 0.5, -t * 0.35));
+        float bw = 0.7 + 1.5 * nt + 0.35 * sin(u * 0.5 - t * 1.7);
+        float bf = 1.0 - smoothstep(bw - px, bw + px, e);
+        float rp = fract(t * 0.22);
+        bf = max(bf, (1.0 - smoothstep(0.32 * (1.0 - rp) - px, 0.32 * (1.0 - rp) + px, abs(e - 1.5 - rp * 5.0 + (nt - 0.5) * 1.2))) * step(0.35, nt));
+        tubeFoam = max(tubeFoam, bf * smoothstep(-3.0, -0.5, u));
+      }
+    }
+  }
 
   // --- Gerstner analytique au point de grille (normale par pixel) ---
   float y = 0.0;
@@ -1900,7 +2086,7 @@ void main() {
   float fringe = smoothstep(-0.14 - aFo, -0.14 + aFo, foamF) * (1.0 - foam);
   col = mix(col, mix(C_SHALLOW, C_FOAM, 0.45), fringe * 0.85);
   float chopFoam = smoothstep(0.16, 0.40, ch.x) * (1.0 - smoothstep(45.0, 130.0, dist));
-  foam = max(foam, max(max(chopFoam, fallFoam), max(whirlFoam, spotFoam)));
+  foam = max(foam, max(max(chopFoam, fallFoam), max(whirlFoam, max(spotFoam, tubeFoam))));
   col = mix(col, C_FOAM, foam);
 
   // --- vaguelettes stylisées (sensation de vitesse) ---
@@ -1914,7 +2100,9 @@ void main() {
   float sp = pow(nh, 110.0) + (ttNoise(p * 1.3 - t * 0.35) - 0.5) * 0.45;
   float aS = fwidth(sp) * 0.75 + 0.002;
   float specM = smoothstep(0.42 - aS, 0.42 + aS, sp);
-  col = mix(col, C_SUN, specM * 0.95);
+  // haute mer (niveau 10) : reflet bleu glacé, un reflet crème passerait pour un banc de sable
+  vec3 sunCol = uTubeOn > 0 ? vec3(0.62, 0.89, 1.0) : C_SUN;
+  col = mix(col, sunCol, specM * 0.95);
   vec2 sc = floor(p / 0.9);
   float sh = ttHash(sc + 3.7);
   float tw = fract(t * 0.7 + sh * 7.0);
@@ -1922,7 +2110,7 @@ void main() {
   float sd = length(p / 0.9 - sc - 0.5 - so) * 0.9;
   float sr = 0.12 * sin(TT_PI * tw) * step(0.86, sh) * smoothstep(0.88, 0.95, pow(nh, 14.0) + 0.6) * (1.0 - smoothstep(20.0, 90.0, dist));
   float sparkM = (1.0 - smoothstep(sr - px, sr + px, sd)) * step(0.001, sr);
-  col = mix(col, C_SUN, sparkM);
+  col = mix(col, sunCol, sparkM);
 
   // --- translucidité : on voit sous l'eau de haut et de près ; opaque aux angles rasants, au loin,
   //     et partout où il y a écume, vaguelettes, reflets ---
@@ -1991,6 +2179,19 @@ void main() {
 
   col = ttStormColor(col, stMe, p, t, dist, alpha);
 
+  if (uTubeOn > 0) {
+    // derrière la découpe ; fin de fonction : les dérivées restent valides partout
+    if (tubeCut) discard;
+    if (uUnder > 0.001) { // plafond vu des profondeurs : lumineux au-dessus de nous, fondu dans le bleu au loin
+      vec3 far = ttAbyss(-V);
+      float k = ttSeaFogK(vWorld) * uUnder;
+      col = mix(col, uAbyTop * (0.72 + 0.5 * dot(col, vec3(0.333))), 0.55 * uUnder);
+      col = mix(col, far, k);
+      alpha = mix(alpha, 1.0 - uAbyP.z, k); // au fond : fondu sur le décor de l'abysse, sans ligne d'horizon
+      if (cameraPosition.y < 0.0) { gl_FragColor = vec4(col, alpha); return; }
+    }
+  }
+
   // --- brouillard vers l'horizon ---
   float fogF = 1.0 - exp(-pow(dist / 950.0, 2.0));
   col = mix(col, uFogColor, fogF);
@@ -2046,6 +2247,13 @@ void main() {
       uFogColor: { value: colorFromHex(TT.PALETTE.horizon) },
       uAlphaNear: { value: 0.5 },
       uUnder: { value: 0 },
+      uTubeOn: { value: 0 },
+      uTubeA: { value: arr4(2) },
+      uTubeB: { value: arr4(2) },
+      uAbyTop: ABU.uAbyTop,
+      uAbyMid: ABU.uAbyMid,
+      uAbyLow: ABU.uAbyLow,
+      uAbyP: ABU.uAbyP,
     };
   }
 
@@ -2228,6 +2436,10 @@ void main() {
   const UW_BG_HEX = 0x0c6e96;
   const uwFogCol = colorFromHex(UW_FOG_HEX);
   const uwBgCol = colorFromHex(UW_BG_HEX);
+  const uwFogBase = uwFogCol.clone(); // couleurs du niveau (setColors), rétablies par setTube(null)
+  const uwBgBase = uwBgCol.clone();
+  const TUBE_NEAR = 14; // brume dans l'abysse (niveau 10) : on voit loin
+  const TUBE_FAR = 240;
   let overlay = null;
   let camRef = null;
   let fogOwned = false;
@@ -2285,8 +2497,9 @@ void main() {
       savedFG + (uwFogCol.g - savedFG) * t,
       savedFB + (uwFogCol.b - savedFB) * t
     );
-    if (typeof scene.fog.near === 'number') scene.fog.near = savedNear + (UW_NEAR - savedNear) * t;
-    if (typeof scene.fog.far === 'number') scene.fog.far = savedFar + (UW_FAR - savedFar) * t;
+    const un = TUBE ? TUBE_NEAR : UW_NEAR, uf = TUBE ? TUBE_FAR : UW_FAR;
+    if (typeof scene.fog.near === 'number') scene.fog.near = savedNear + (un - savedNear) * t;
+    if (typeof scene.fog.far === 'number') scene.fog.far = savedFar + (uf - savedFar) * t;
     const b = scene.background;
     if (b && b.isColor) {
       b.setRGB(
@@ -2307,12 +2520,21 @@ void main() {
       if (!(depth > -1e6 && depth < 1e6)) depth = 0;
     }
     // Début juste au-dessus de la surface, plein à 0,5 m sous l'eau.
-    const blend = depth > -0.05 ? TT.smoothstep(-0.05, 0.5, depth) : 0;
+    let blend = depth > -0.05 ? TT.smoothstep(-0.05, 0.5, depth) : 0;
     const U = Water.uniforms;
-    if (U && U.uUnder) U.uUnder.value = blend;
+    let veil = blend;
+    if (TUBE && U && c && c.position) {
+      syncTube(c, depth);
+      // dans un tube, pas de surface à franchir : le bleu monte doucement sur les premiers mètres de descente
+      if (blend > 0) {
+        if (U.uUnder) U.uUnder.value = blend + (TT.smoothstep(0, 2.5, depth) - blend) * tubeIn;
+        blend += (TT.smoothstep(0, 9, depth) - blend) * tubeIn;
+        veil = blend * (1 - 0.7 * tubeIn);
+      } else if (U.uUnder) U.uUnder.value = 0;
+    } else if (U && U.uUnder) U.uUnder.value = blend;
     if (overlay) {
-      overlay.material.uniforms.uAmt.value = blend;
-      overlay.visible = blend > 0.004;
+      overlay.material.uniforms.uAmt.value = veil;
+      overlay.visible = veil > 0.004;
     }
     applyUnderFog(blend);
     if (U && sceneRef && sceneRef.fog && sceneRef.fog.color) U.uFogColor.value.copy(sceneRef.fog.color);
@@ -2333,7 +2555,8 @@ void main() {
   Water.cameraDepth = function () {
     const c = camRef;
     if (!c || !c.position) return 0;
-    const h = Water.heightAt(c.position.x, c.position.z);
+    // dans un tube du niveau 10 : profondeur sous l'eau du TUBE (la caméra y est à l'air libre)
+    const h = TUBE ? Water.heightAt(c.position.x, c.position.z, undefined, c.position.y) : Water.heightAt(c.position.x, c.position.z);
     const d = h - c.position.y;
     return d > -1e6 && d < 1e6 ? d : 0;
   };

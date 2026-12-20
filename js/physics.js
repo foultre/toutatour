@@ -84,6 +84,9 @@
     // toboggan (surface fournie par TT.Water.setSurfaceProvider, out.slide = 1) : poussée selon la normale (la gravité
     // accélère dans les pentes), gîte / redressement relatifs à la surface relevée, plafond de vitesse doux (× speedScale)
     slideCap: 36, slideCapBoost: 40, slideGlide: 0.4, slideCapK1: 2.5, slideCapK2: 0.6, slideLandLoss: 0.5,
+    // tube sous-marin (niveau 10, TT.Physics.setTube) : en montée, part du poids compensée le long de la pente (1 = le jet
+    // ski y va comme à plat) ; hauteur gardée sous le verre (pilote compris)
+    tubeLift: 1, tubeHead: 2.1,
 
     // sécurité
     rightAngle: 0.87, rightGain: 3200, rightDamp: 6,
@@ -667,6 +670,19 @@
         }
       }
 
+      // ---- tube sous-marin : la gravité accélère en descente ; en montée (ou à l'arrêt) son effet le long de la pente est
+      // compensé → vitesse gardée, jamais coincé au fond. Aucune poussée en plus : pas d'effet fusée. ----
+      s.inTube = 0;
+      if (TUBE !== null && TUBE.locate(pos.x, pos.y, pos.z, _tl)) {
+        s.inTube = 1;
+        if (slideW > 0) {
+          const g1 = _tl.dhds, up = (v.x * _tl.tx + v.z * _tl.tz) * (g1 > 0 ? 1 : -1); // vitesse vers le haut de la pente
+          const k = P.tubeLift * smooth(-5, -1, up) * slideW * Math.min(wf, 1);
+          _F.x += m * G * g1 * k * _tl.tx;
+          _F.z += m * G * g1 * k * _tl.tz;
+        }
+      }
+
       // ---- intégration (semi-implicite) ----
       v.addScaledVector(_F, dt / m);
       // dynamique d'Euler dans le repère coque : I·α = τ − ω × (I·ω)
@@ -690,6 +706,10 @@
       _q.set(w.x, w.y, w.z, 0).multiply(q);
       q.set(q.x + 0.5 * dt * _q.x, q.y + 0.5 * dt * _q.y, q.z + 0.5 * dt * _q.z, q.w + 0.5 * dt * _q.w).normalize();
       pos.copy(this.cgLocal).applyQuaternion(q).negate().add(_cg);
+
+      if (TUBE !== null && s.inTube && TUBE.clampCeil) {
+        TUBE.clampCeil(pos, v, P.tubeHead); // saut sous le verre
+      }
 
       // ---- tremplins solides (après intégration : correction de position + vitesse) ----
       const wasRamp = this._rampW > 0;
@@ -936,6 +956,10 @@
   const RAMP_SIDE_R = 0.75; // demi-largeur de coque + marge pour les flancs
   const RAMP_RAIL = 1.25; // sur le pont, le CG reste à ≥ 1.25 m du bord (boudins gonflables)
   const _kd = new V3();
+  // Tubes sous-marins (objet TT.Tube) ou null : assistance en montée, plafond de verre
+  let TUBE = null;
+  const _tl = { i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 };
+  function setTube(t) { TUBE = t && typeof t.locate === 'function' ? t : null; }
   function setRamps(list) {
     RAMPS.length = 0;
     if (list) for (let i = 0; i < list.length; i++) if (list[i]) RAMPS.push(list[i]);
@@ -1188,5 +1212,5 @@
     return maxHit;
   }
 
-  TT.Physics = { JetSki, collide, DEFAULTS, SKI_RADIUS: SKI_R, setRamps, rampHeight, ramps: RAMPS, setBanks };
+  TT.Physics = { JetSki, collide, DEFAULTS, SKI_RADIUS: SKI_R, setRamps, rampHeight, ramps: RAMPS, setBanks, setTube };
 })();

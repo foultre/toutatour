@@ -2,13 +2,18 @@
 // Musique calypso (steel drum, marimba, basse ronde, pad, percus douces), moteur du jet ski,
 // moteurs adverses, mer + chuintement de coque + clapots, grondement des chutes, effets sonores.
 // API : TT.Audio.init / music(name, level?) / setEngine / setOpponents / setWater / setFalls(k) / sfx(name, k, pan?)
-//       / setMuted / muted / setUnderwater(k) / setVolume(bus, v).
-// Musique : 'title' | 'race' (+ niveau 1..7 : race1..race7, 6 = jungle préhistorique, 7 = cosmique) | 'results' | null.
+//       / setMuted / muted / setUnderwater(k) / setVolume(bus, v)
+//       / setTube(k) : intérieur du tube sous-marin, 0 (neutre) … 1 (résonance + fond grave + bulles) ; prepTube() : tampons à l'avance
+//       / setTalk(k) : musique un peu plus basse pendant qu'une créature parle, 0 (neutre) … 1.
+// Musique : 'title' | 'race' (+ niveau 1..7 et 10 : race1..race7, 6 = jungle préhistorique, 7 = cosmique,
+//           10 = abysses, vibraphone / harpe / voix de sirène ; niveaux sans variation : 'race') | 'results' | null.
 // Sfx : splash launch bonus shark buoy bump countdown go finish vortex select click overtake newRecord
 //       gate gateMissed itemPickup missileLaunch missileHit mushroom boostPad boatBump levelUnlock penalty timeBonus
 //       whaleSpout dolphin orca splashBig gull swimJump dive swimStroke climb underwater
 //       niveau 6 : dinoTrex dinoSpino dinoPara dinoRaptor dinoPtero dinoCroc dinoHonk crowdCheer
 //       spectacle (niveau 1) : fwLaunch fwBoom fwBoomFar fwCrackle shellWhistle whaleFall
+//       niveau 10 : tubeIn tubeOut whaleSong tubeBubble, et la petite signature de chaque voix (deep_talk.js) :
+//       sigPieuvre sigRequin sigBaudroie sigPiranha sigCrabe sigTortue sigPoisson sigBaleine
 //       (intensity = volume déjà atténué par la distance, 0 = rien ; pan optionnel −1..1 ; polyphonie limitée,
 //       la voix la plus ancienne est volée).
 (function () {
@@ -49,6 +54,8 @@
     E7: [4, 8, 11, 2], A7: [9, 1, 4, 7], Cmaj7: [0, 4, 7, 11], Bbmaj7: [10, 2, 5, 9],
     // niveau 6 : Ré majeur
     A: [9, 1, 4], Bm: [11, 2, 6], Em7: [4, 7, 11, 2],
+    // niveau 10 : Mi bémol majeur
+    Eb: [3, 7, 10], Ab: [8, 0, 3], Abmaj7: [8, 0, 3, 7], Cm: [0, 3, 7], Cm7: [0, 3, 7, 10], Bb7: [10, 2, 5, 8], Fm7: [5, 8, 0, 3],
   };
 
   // Une mesure = 16 doubles-croches. Mélodie : « note:durée » (durée en doubles-croches), « - » = silence.
@@ -357,6 +364,50 @@
         'B5:2 D6:2 B5:2 G5:2 F5:2 D5:2 B4:2 G4:2',
       ],
     },
+    // ---------- Niveau 10 « Le Tunnel des Abysses » : Mi bémol majeur. Le thème monte et redescend comme une vague,
+    // refrain large ; pont en appels / réponses (vibraphone ↔ sirène) avec l'accord de Fa majeur, couleur lydienne.
+    O1: {
+      key: 'Eb',
+      chords: ['Eb', 'Bb7', 'Cm7', 'Abmaj7', 'Eb', 'Gm', 'Ab Bb7', 'Eb'],
+      mel: [
+        'Bb4:2 Eb5:2 G5:3 F5:1 Eb5:2 G5:2 Bb5:4',
+        'Ab5:3 G5:3 F5:2 D5:6 -:2',
+        'C5:2 Eb5:2 G5:3 F5:1 Eb5:2 G5:2 C6:4',
+        'Bb5:3 Ab5:3 G5:2 Eb5:6 -:2',
+        'Bb4:2 Eb5:2 G5:3 F5:1 Eb5:2 G5:2 Bb5:4',
+        'D6:3 C6:3 Bb5:2 G5:6 -:2',
+        'Ab5:2 C6:2 Eb6:2 C6:2 D6:2 Bb5:2 Ab5:2 F5:2',
+        'G5:3 F5:3 Eb5:6 -:4',
+      ],
+    },
+    O2: {
+      key: 'Eb',
+      chords: ['Ab', 'Bb', 'Gm', 'Cm7', 'Ab', 'Bb', 'Fm7 Bb7', 'Eb'],
+      mel: [
+        'C6:6 Bb5:2 Ab5:4 Eb5:4',
+        'D6:6 C6:2 Bb5:4 F5:4',
+        'Bb5:3 D6:3 Eb6:2 D6:4 Bb5:4',
+        'G5:6 Bb5:2 C6:8',
+        'C6:6 Bb5:2 Ab5:4 C6:4',
+        'D6:6 Eb6:2 F6:4 D6:4',
+        'Eb6:4 C6:2 Ab5:2 F5:4 Ab5:4',
+        'G5:4 Bb5:2 Eb6:6 -:4',
+      ],
+    },
+    O3: {
+      key: 'Eb', alt: true,
+      chords: ['Cm', 'Ab', 'Eb', 'Bb', 'Cm', 'F', 'Fm7', 'Bb7'],
+      mel: [
+        'G5:2 -:2 C5:2 -:2 Eb5:2 G5:2 C6:4',
+        '-:4 Eb6:2 C6:2 Ab5:4 -:4',
+        'G5:2 -:2 Bb4:2 -:2 Eb5:2 G5:2 Bb5:4',
+        '-:4 D6:2 Bb5:2 F5:4 -:4',
+        'C5:2 Eb5:2 G5:2 C6:2 G5:2 Eb5:2 C5:4',
+        'C5:2 F5:2 A5:2 C6:2 A5:2 F5:2 C5:4',
+        'Ab4:2 C5:2 Eb5:2 Ab5:2 C6:2 Ab5:2 Eb5:4',
+        'D5:2 F5:2 Ab5:2 Bb5:2 D6:2 Bb5:2 F5:2 Ab5:2',
+      ],
+    },
     // F : fanfare des résultats.
     F: {
       chords: ['F', 'Bb', 'F', 'C', 'F', 'Bb', 'C7', 'F'],
@@ -513,6 +564,19 @@
         { s: 'K1', lead: 'steel', dbl: ['cosmo', 0, 0.5], comp: 'skank', compInst: 'marimba', drums: 'cosmic', bass: 'bounce', pad: 1.0 },
       ],
     },
+    // 10 : abysses, féerique et entraînant (Mi bémol, 126) — vibraphone, harpe qui ruisselle, voix de sirène,
+    // basse ronde, nappe marine, percussions « bloup » ; ping de sonar dans le pont.
+    race10: {
+      bpm: 126, swing: 0.04, level: 1.08, fadeIn: 1.0,
+      arr: [
+        { s: 'O1', lead: 'vibes', dbl: ['harp', 12, 0.35], comp: 'flow', compInst: 'harp', compV: 0.8, drums: 'ocean', bass: 'houle', bassInst: 'ronde', pad: 1.1, padInst: 'mer' },
+        { s: 'O2', lead: 'siren', dbl: ['vibes', 0, 0.55], comp: 'flow', compInst: 'harp', compV: 0.7, drums: 'ocean', bass: 'houle', bassInst: 'ronde', pad: 1.2, padInst: 'mer' },
+        { s: 'O1', lead: 'harp', leadV: 1.25, dbl: ['vibes', 0, 0.6], comp: 'skank', compInst: 'vibes', compV: 0.8, drums: 'ocean', bass: 'houle', bassInst: 'ronde', pad: 1.0, padInst: 'mer' },
+        { s: 'O3', lead: 'alt', altA: 'vibes', altB: 'siren', comp: 'none', drums: 'oceanLite', bass: 'calm', bassInst: 'ronde', pad: 1.5, padInst: 'mer' },
+        { s: 'O2', lead: 'siren', harm: ['vibes', 0, 0.45], dbl: ['harp', 12, 0.35], comp: 'flow', compInst: 'harp', compV: 0.7, drums: 'ocean', bass: 'houle', bassInst: 'ronde', pad: 1.2, padInst: 'mer' },
+        { s: 'O1', lead: 'vibes', dbl: ['siren', 0, 0.55], comp: 'flow', compInst: 'harp', compV: 0.8, drums: 'ocean', bass: 'houle', bassInst: 'ronde', pad: 1.0, padInst: 'mer' },
+      ],
+    },
     results: {
       bpm: 112, swing: 0, level: 1.4, fadeIn: 0.15,
       arr: [
@@ -545,6 +609,7 @@
     if (curVoice) curVoice.srcs.push(s);
     return s;
   };
+  let TUBE = null, tubeBufs = null, tubeK = 0, tubeZeroAt = -1, tubeBubAt = 0; // niveau 10 : intérieur du tube
   let FALLS = null, fallsBufs = null, fallsZeroAt = -1, lastFallsCall = 0;
 
   // ---------------------------------------------------------------- briques WebAudio
@@ -654,7 +719,7 @@
   // Un « bus d'instruments » = filtres partagés par instrument, connectés à une destination
   // (la piste de musique en cours, ou le bus des effets).
   function makeInstBus(dest) {
-    const b = { nodes: [] };
+    const b = { nodes: [], stops: [], vibes: null }; // stops : oscillateurs créés à la demande (à arrêter avec le bus)
     const add = (n) => {
       n.connect(dest);
       b.nodes.push(n);
@@ -681,6 +746,10 @@
     b.dispose = () => {
       try { b.lfo.stop(); } catch (e) {}
       disconnectAll(b.lfo, b.lfoG);
+      b.stops.forEach((o) => {
+        try { o.stop(); } catch (e) {}
+        disconnectAll(o);
+      });
       b.nodes.forEach((n) => disconnectAll(n));
     };
     return b;
@@ -929,8 +998,114 @@
     });
     o.onended = () => disconnectAll(o, o2, g2, l, lg, g);
   }
+  // --- niveau 10 ---
+  // Vibraphone : lame (fondamentale longue, 4e harmonique brève), trémolo du moteur sur un bus créé à la première note.
+  function vibesBus(B) {
+    if (B.vibes) return B.vibes;
+    const g = gainNode(0.82), l = ctx.createOscillator(), lg = gainNode(0.18);
+    l.frequency.value = 5.4;
+    l.connect(lg);
+    lg.connect(g.gain);
+    l.start();
+    g.connect(B.bell); // sortie neutre du bus
+    B.nodes.push(g, lg);
+    B.stops.push(l);
+    return (B.vibes = g);
+  }
+  function vibes(B, t, m, v, dur) {
+    const f = mtof(m), d = vibesBus(B), a = 0.21 * v, tau = clamp(0.62 - (m - 60) * 0.012, 0.2, 0.7);
+    const cut = dur ? t + dur + 0.5 : 0;
+    partial(d, 'sine', f, t, a, 0.003, tau, cut);
+    partial(d, 'sine', f * 4, t, a * 0.2, 0.002, tau * 0.16, 0);
+    partial(d, 'sine', f * 9.9, t, a * 0.04, 0.001, 0.01, 0);
+  }
+  // Harpe : corde pincée, harmoniques qui s'éteignent de plus en plus vite.
+  function harp(B, t, m, v, dur) {
+    const f = mtof(m), a = 0.17 * v, tau = clamp(0.42 - (m - 60) * 0.009, 0.1, 0.5);
+    const cut = dur ? t + dur + 0.4 : 0;
+    partial(B.pluck, 'triangle', f, t, a, 0.003, tau, cut);
+    partial(B.pluck, 'sine', f * 2, t, a * 0.34, 0.002, tau * 0.45, 0);
+    partial(B.pluck, 'sine', f * 3.01, t, a * 0.12, 0.001, tau * 0.2, 0);
+  }
+  // Voix de sirène : « ou » doux (triangle + sinus, formant arrondi), glisse sur la note, vibrato qui arrive.
+  function siren(B, t, m, v, dur) {
+    const f = mtof(m), a = 0.1 * v, att = Math.min(0.06, dur * 0.35), end = t + Math.max(dur, 0.1);
+    const pk = ctx.createBiquadFilter(), g = ctx.createGain();
+    pk.type = 'peaking';
+    pk.frequency.value = 780;
+    pk.Q.value = 1.1;
+    pk.gain.value = 5;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(a, t + att);
+    g.gain.setTargetAtTime(a * 0.8, t + att, 0.4);
+    g.gain.setTargetAtTime(0, end, 0.09);
+    pk.connect(g);
+    g.connect(B.flute);
+    const l = ctx.createOscillator(), lg = ctx.createGain();
+    l.frequency.value = 5;
+    lg.gain.setValueAtTime(0, t);
+    lg.gain.linearRampToValueAtTime(16, t + 0.35);
+    l.connect(lg);
+    const os = [['triangle', 1, 0.6, -5], ['triangle', 1, 0.6, 6], ['sine', 2, 0.16, 0]].map(([type, r, amp, det]) => {
+      const o = ctx.createOscillator(), og = gainNode(amp);
+      o.type = type;
+      o.detune.value = det;
+      o.frequency.setValueAtTime(f * r * 0.965, t);
+      o.frequency.setTargetAtTime(f * r, t, 0.028);
+      lg.connect(o.detune);
+      o.connect(og);
+      og.connect(pk);
+      o.start(t);
+      o.stop(end + 0.65);
+      o.onended = () => disconnectAll(o, og);
+      return o;
+    });
+    l.start(t);
+    l.stop(end + 0.65);
+    os[0].addEventListener('ended', () => disconnectAll(l, lg, pk, g));
+  }
+  // Basse ronde : sinus qui « tombe » sur la note + un peu de 2e et 3e harmoniques pour les petits haut-parleurs.
+  function bassRonde(B, t, m, v, dur) {
+    const f = mtof(m), cut = t + dur;
+    partial(B.bass, 'sine', f, t, 0.3 * v, 0.008, 0.4, cut, f * 1.35);
+    partial(B.bass, 'triangle', f * 2, t, 0.095 * v, 0.006, 0.16, cut);
+    partial(B.bass, 'sine', f * 3, t, 0.035 * v, 0.004, 0.07, 0);
+  }
+  // Nappe marine : triangles désaccordés qui se gonflent comme la houle, octave aiguë très douce.
+  function padMer(B, t, notes, dur, v) {
+    const g = ctx.createGain(), a = 0.05 * v, up = Math.min(0.5, dur * 0.4);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(a, t + up);
+    g.gain.linearRampToValueAtTime(a * 0.7, t + dur);
+    g.gain.setTargetAtTime(0, t + dur, 0.3);
+    g.connect(B.pad);
+    let lastO = null;
+    const osc = (type, f, det, dest) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      o.detune.value = det;
+      o.connect(dest);
+      o.start(t);
+      o.stop(t + dur + 1.9);
+      o.onended = () => disconnectAll(o);
+      lastO = o;
+    };
+    const hi = gainNode(0.22);
+    hi.connect(g);
+    notes.forEach((m, i) => {
+      osc('triangle', mtof(m), -8, g);
+      osc('triangle', mtof(m), 8, g);
+      if (i < 2) osc('sine', mtof(m + 12), 3, hi);
+    });
+    if (lastO) lastO.addEventListener('ended', () => disconnectAll(hi, g));
+  }
+
   function play(B, inst, t, m, v, dur) {
     if (inst === 'steel') steel(B, t, m, v, dur);
+    else if (inst === 'vibes') vibes(B, t, m, v, dur);
+    else if (inst === 'harp') harp(B, t, m, v, dur);
+    else if (inst === 'siren') siren(B, t, m, v, dur);
     else if (inst === 'cosmo') cosmo(B, t, m, v, dur);
     else if (inst === 'kalimba') kalimba(B, t, m, v, dur);
     else if (inst === 'panflute') panflute(B, t, m, v, dur);
@@ -1027,10 +1202,42 @@
     partial(B.bell, 'sine', f1, t, 0.05 * v, 0.002, 0.07, 0, f0);
     partial(B.bell, 'square', f1 * 0.5, t, 0.008 * v, 0.002, 0.05, 0, f0 * 0.5);
   }
+  // « bloup » percussif (niveau 10) : goutte accordée qui monte
+  function bloup(B, t, f, v) {
+    partial(B.drum, 'sine', f * 1.8, t, 0.15 * v, 0.003, 0.045, 0, f);
+    partial(B.drum, 'sine', f * 2.6, t + 0.018, 0.05 * v, 0.002, 0.02, 0, f * 1.6);
+  }
+  const BLOUP = { 3: [392, 0.8], 6: [311, 0.65], 7: [466, 0.4], 10: [392, 0.55], 11: [523, 0.8], 14: [466, 0.7] };
+  const GLISS = [63, 67, 70, 75, 79, 82, 87, 91]; // harpe : remontée en fin de section
   const SHAKE = [0.45, 0.18, 0.75, 0.22];
   function drums(B, style, sb, bar, lastBar, t) {
     const first = bar === 0 && sb === 0;
-    if (style === 'cosmic') {
+    if (style === 'ocean') {
+      if (first) shimmer(B, t, 1);
+      if (sb === 0 || sb === 8) kick(B, t, sb === 0 ? 1 : 0.85);
+      if (sb === 10 && bar % 2 === 1) kick(B, t, 0.5);
+      shaker(B, t, SHAKE[sb & 3] * 0.8);
+      if (sb % 4 === 2) tamb(B, t, 0.45);
+      if (sb === 4 || sb === 12) {
+        clap(B, t, 0.5);
+        snare(B, t, 0.4);
+      }
+      if (lastBar && sb >= 8) harp(B, t, GLISS[sb - 8], 0.5 + 0.05 * (sb - 8), 0.5);
+      else if (BLOUP[sb] && (sb !== 7 || bar & 1)) bloup(B, t, BLOUP[sb][0], BLOUP[sb][1]);
+      if (bar % 4 === 0 && sb === 0 && !first) shimmer(B, t, 0.5);
+    } else if (style === 'oceanLite') {
+      if (first) shimmer(B, t, 0.7);
+      if (sb === 0) kick(B, t, 0.75);
+      if (sb === 8) kick(B, t, 0.5);
+      if (!(sb & 1)) shaker(B, t, SHAKE[sb & 3] * 0.65);
+      if (sb === 12) clap(B, t, 0.35);
+      if (BLOUP[sb] && !(lastBar && sb >= 8)) bloup(B, t, BLOUP[sb][0] * 0.75, BLOUP[sb][1]);
+      if (bar % 4 === 1 && sb === 0) partial(B.bell, 'sine', 1244.5, t, 0.07, 0.004, 0.45, 0); // ping de sonar
+      if (lastBar && sb >= 8) {
+        harp(B, t, GLISS[sb - 8] + (sb > 11 ? 0 : -12), 0.5 + 0.06 * (sb - 8), 0.5);
+        snare(B, t, 0.15 + 0.06 * (sb - 8));
+      }
+    } else if (style === 'cosmic') {
       if (first) shimmer(B, t, 1);
       if (sb === 0 || sb === 8) kick(B, t, sb === 0 ? 0.95 : 0.8);
       if (sb === 10 && bar % 2 === 1) kick(B, t, 0.45);
@@ -1215,8 +1422,15 @@
       16: { 0: ['r', 2, 1], 3: ['o', 1, 0.7], 4: ['5', 2, 0.8], 6: ['r', 2, 0.85], 8: ['r', 2, 0.95], 10: ['o', 2, 0.7], 12: ['5', 2, 0.8], 14: ['3', 2, 0.75] },
       8: { 0: ['r', 2, 1], 3: ['o', 1, 0.7], 4: ['5', 2, 0.8], 6: ['r', 2, 0.8] },
     },
+    // houle (niveau 10) : longue, croche pointée qui relance, octave en levée
+    houle: {
+      16: { 0: ['r', 3, 1], 3: ['r', 2, 0.7], 6: ['5', 2, 0.85], 8: ['r', 3, 0.95], 11: ['o', 2, 0.7], 14: ['5', 2, 0.8] },
+      8: { 0: ['r', 3, 1], 3: ['o', 2, 0.7], 6: ['5', 2, 0.8] },
+    },
   };
   const ARP = [0, 1, 2, 3, 4, 3, 2, 1];
+  // ruissellement de harpe (niveau 10) : degré par double-croche, −1 = silence
+  const FLOW = [0, 1, 2, 3, 4, 5, -1, 5, 4, 3, 2, 1, 2, 3, -1, 2];
 
   function scheduleStep(tr, t) {
     const en = tr.song.arr[tr.arr], sec = SECTIONS[en.s], B = tr.bus, spb = tr.stepDur;
@@ -1238,7 +1452,7 @@
       if (en.harm) play(B, en.harm[0], t, below(n.midi, c.tones) + en.harm[1], acc * en.harm[2], dur);
     }
     // pad
-    if (rel === 0 && en.pad) pad(B, t, voice(c.tones, 55, 67).slice(0, 4), c.len * spb, en.pad);
+    if (rel === 0 && en.pad) (en.padInst === 'mer' ? padMer : pad)(B, t, voice(c.tones, 55, 67).slice(0, 4), c.len * spb, en.pad);
     // basse
     const pat = BASS[en.bass] && BASS[en.bass][c.len === 16 ? 16 : 8];
     const bn = pat && pat[rel];
@@ -1248,7 +1462,7 @@
       if (bn[0] === '5') m = r + 7 <= 50 ? r + 7 : r - 5;
       else if (bn[0] === 'o') m = r + 12;
       else if (bn[0] === '3') m = voice(c.tones.slice(1, 2), r + 1, r + 12)[0] || r;
-      bass(B, t, m, bn[2], bn[1] * spb * 0.9);
+      (en.bassInst === 'ronde' ? bassRonde : bass)(B, t, m, bn[2], bn[1] * spb * 0.9);
     }
     // accompagnement
     const cv = en.compV || 1, ci = en.compInst;
@@ -1259,6 +1473,9 @@
     } else if (en.comp === 'arp' && !(rel & 1)) {
       const v = voice(c.tones, 53, 74);
       play(B, ci, t, v[ARP[(rel >> 1) & 7] % v.length], (ci === 'steel' ? 0.3 : 0.38) * cv * (rel % 4 === 0 ? 1 : 0.8), spb * 2);
+    } else if (en.comp === 'flow' && FLOW[sb] >= 0) {
+      const v = voice(c.tones, 58, 82);
+      play(B, ci, t, v[FLOW[sb] % v.length], 0.42 * cv * (sb % 4 === 0 ? 1 : 0.75), spb * 2);
     } else if (en.comp === 'stab' && (sb === 4 || sb === 12)) {
       voice(c.tones, 60, 72).forEach((m) => play(B, ci, t, m, (ci === 'brass' ? 0.55 : 0.28) * cv, spb * (ci === 'brass' ? 1.5 : 2)));
     }
@@ -1320,6 +1537,7 @@
     }
     // chutes : plus d'appels (sortie du niveau) → fondu puis libération des nœuds
     if (FALLS && t - lastFallsCall > 400) fallsLevel(0);
+    if (TUBE) tubeTick(ctx.currentTime);
   }
   function tick() {
     if (!ready) return;
@@ -1366,7 +1584,9 @@
     N.duck = gainNode(1);
     N.musicBus = gainNode(MIX.music);
     N.musicIn.connect(N.duck);
-    N.duck.connect(N.musicBus);
+    N.talkDuck = gainNode(1); // niveau 10 : la musique s'efface un peu derrière les voix (setTalk) ; 1 = neutre
+    N.duck.connect(N.talkDuck);
+    N.talkDuck.connect(N.musicBus);
     N.musicBus.connect(N.master);
     N.musicRev = gainNode(0.24);
     N.musicBus.connect(N.musicRev);
@@ -1396,6 +1616,14 @@
     buildEngine();
     buildOpponents();
     buildWater();
+
+    // niveau 10 : départs vers la résonance du tube (dans le vide tant que buildTube ne les branche pas)
+    N.tubeIn = gainNode(1);
+    [[N.engineBus, 0.5], [N.sfxBus, 0.55], [W.hiss, 0.35]].forEach(([src, v]) => {
+      const g = gainNode(v);
+      src.connect(g);
+      g.connect(N.tubeIn);
+    });
   }
 
   // Timbre moteur : harmoniques décroissantes, impaires renforcées (« ring-ding » 2 temps).
@@ -2049,6 +2277,160 @@
     }
   }
 
+  // ---------------------------------------------------------------- niveau 10 : à l'intérieur du tube
+  // Réponse du tube : échos serrés des parois (20 m aller-retour ≈ 58 ms) qui s'espacent et s'assombrissent, queue courte.
+  function makeTubeIR() {
+    const sr = ctx.sampleRate, sec = 0.75, len = Math.floor(sr * sec), buf = ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch), n0 = Math.floor(sr * 0.016);
+      let lp = 0;
+      for (let i = n0; i < len; i++) {
+        const t = (i - n0) / sr, x = t / sec;
+        lp += (0.5 - 0.38 * x) * (Math.random() * 2 - 1 - lp);
+        d[i] = lp * 0.5 * Math.min(1, t / 0.02) * Math.exp((-6.9 * t) / sec);
+      }
+      const w = Math.floor(sr * 0.0006); // échos arrondis (pas de clic métallique)
+      for (let k = 1; k <= 9; k++) {
+        const c = Math.floor(sr * (0.029 * k + (ch ? 0.0021 : 0) + 0.0004 * k * k)), a = 0.85 * Math.pow(0.66, k - 1);
+        for (let j = -w; j <= w; j++) if (c + j > 0 && c + j < len) d[c + j] += a * 0.5 * (1 + Math.cos((Math.PI * j) / w));
+      }
+    }
+    return buf;
+  }
+  // Calculs lourds (bruits, réponse impulsionnelle) : à faire au chargement du niveau, pas en pleine course.
+  function prepTube() {
+    if (!ready || tubeBufs) return;
+    tubeBufs = [makeLoopNoise(5.3, 0.9), makeLoopNoise(4.7, 0.2)];
+    const conv = ctx.createConvolver();
+    conv.buffer = makeTubeIR();
+    tubeBufs.push(conv);
+  }
+  function buildTube() {
+    prepTube();
+    const T = { nodes: [], srcs: [] };
+    const keep = (x) => (T.nodes.push(x), x);
+    // résonance : passe-haut (pas de boue sous le moteur) → réponse du tube + écho léger ; le son direct n'est pas touché
+    const hp = keep(biquad('highpass', 150, 0.6)), conv = tubeBufs[2];
+    T.wet = keep(gainNode(0));
+    T.wet.connect(N.master);
+    N.tubeIn.connect(hp);
+    hp.connect(conv);
+    conv.connect(T.wet);
+    const dl = keep(ctx.createDelay(0.5)), dlp = keep(biquad('lowpass', 2400, 0.5)), fb = keep(gainNode(0.3)), eg = keep(gainNode(0.22));
+    dl.delayTime.value = 0.21;
+    hp.connect(dl);
+    dl.connect(dlp);
+    dlp.connect(fb);
+    fb.connect(dl);
+    dlp.connect(eg);
+    eg.connect(T.wet);
+    // fond sous-marin : grondement très doux (G/D) + courant d'eau lointain, sur le bus « eau » (s'éteint en pause)
+    T.bed = keep(gainNode(0));
+    T.bed.connect(N.waterBus);
+    [[0, -0.6, 150, 0.4], [0, 0.6, 175, 2.9]].forEach(([b, pan, f, off]) => {
+      const s = keep(loopSource(tubeBufs[b], off)), lp = keep(biquad('lowpass', f, 0.6)), p = keep(makePanner(pan));
+      s.connect(lp);
+      lp.connect(p);
+      p.connect(T.bed);
+      T.srcs.push(s);
+    });
+    const c = keep(loopSource(tubeBufs[1], 1.2)), cb = keep(biquad('bandpass', 330, 0.8)), cg = keep(gainNode(0.22));
+    c.connect(cb);
+    cb.connect(cg);
+    cg.connect(T.bed);
+    const l = keep(ctx.createOscillator()), ld = keep(gainNode(0.12)); // la houle, loin au-dessus
+    l.frequency.value = 0.11;
+    l.connect(ld);
+    ld.connect(cg.gain);
+    l.start();
+    T.srcs.push(c, l);
+    TUBE = T;
+  }
+  function teardownTube() {
+    if (!TUBE) return;
+    TUBE.srcs.forEach((s) => {
+      try { s.stop(); } catch (e) {}
+    });
+    disconnectAll(N.tubeIn, tubeBufs[2]);
+    disconnectAll.apply(null, TUBE.nodes);
+    TUBE = null;
+    delete last.tuW;
+    delete last.tuB;
+    // retour strict à la valeur d'origine
+    W.sea.gain.cancelScheduledValues(ctx.currentTime);
+    W.sea.gain.setValueAtTime(0.17, ctx.currentTime);
+    delete last.tuS;
+  }
+  function tubeLevel(k) {
+    tubeK = k;
+    if (k > 0.002) {
+      if (!TUBE) buildTube();
+      tubeZeroAt = -1;
+    }
+    if (!TUBE) return;
+    setP(TUBE.wet.gain, 'tuW', 0.9 * k, 0.18);
+    setP(TUBE.bed.gain, 'tuB', 0.17 * k * k, 0.35);
+    setP(W.sea.gain, 'tuS', 0.17 * (1 - 0.7 * k), 0.3); // les vagues restent dehors
+  }
+  // bulles éparses ; libération des nœuds 2.5 s après le retour à 0
+  function tubeTick(now) {
+    if (tubeK <= 0.002) {
+      if (tubeZeroAt < 0) tubeZeroAt = now;
+      else if (now - tubeZeroAt > 2.5) teardownTube();
+      return;
+    }
+    if (now < tubeBubAt || tubeK < 0.3) return;
+    const first = tubeBubAt === 0;
+    tubeBubAt = now + rand(1.4, 3.8);
+    if (first || muted || !waterOn) return;
+    tubeBubbles(now + 0.02, 2 + ((Math.random() * 4) | 0), 0.034 * tubeK, N.waterBus, rand(-0.7, 0.7));
+  }
+  // chapelet de bulles qui montent (de plus en plus petites, donc aiguës)
+  function tubeBubbles(t, n, peak, dest, pan) {
+    let f = rand(260, 420), tt = t;
+    for (let i = 0; i < n; i++) {
+      const d = rand(0.035, 0.07);
+      tone({ t: tt, f0: f, f1: f * rand(1.5, 1.95), glide: d, peak: peak * rand(0.6, 1), attack: 0.004, tau: d * 0.5, dest, pan: clamp(pan + rand(-0.15, 0.15), -1, 1) });
+      f *= rand(1.08, 1.28);
+      tt += rand(0.06, 0.15);
+    }
+  }
+  // Appel de baleine : glissando grave (points [x, Hz]), harmoniques dans un filtre doux, longue réverbération.
+  function whaleCall(t, d, pts, peak, pan) {
+    const n = 40, c = new Float32Array(n);
+    for (let i = 0, j = 0; i < n; i++) {
+      const x = i / (n - 1);
+      while (j < pts.length - 2 && x > pts[j + 1][0]) j++;
+      const a = pts[j], b = pts[j + 1], u = clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
+      c[i] = a[1] * Math.pow(b[1] / a[1], u * u * (3 - 2 * u));
+    }
+    const lp = biquad('lowpass', 1500, 0.7), g = ctx.createGain(), rv = gainNode(0.55), r = routeTo(N.sfxBus, pan);
+    g.gain.value = 0;
+    g.gain.setValueCurveAtTime(envCurve(48, d, d * 0.28, d * 0.4, 0.15, peak), t, d);
+    lp.connect(g);
+    g.connect(r.dest);
+    g.connect(rv);
+    rv.connect(N.reverb);
+    const os = [[1, 1], [2, 0.5], [3, 0.24], [5, 0.07]].map(([h, amp]) => {
+      const o = ctx.createOscillator(), og = gainNode(amp), ch = new Float32Array(n);
+      for (let i = 0; i < n; i++) ch[i] = c[i] * h;
+      o.frequency.setValueCurveAtTime(ch, t, d);
+      o.connect(og);
+      og.connect(lp);
+      o.start(t);
+      o.stop(t + d + 0.05);
+      o.onended = () => disconnectAll(o, og);
+      return o;
+    });
+    for (let i = 0; i < 2; i++) vib(os[i], t, 4.2, 22, d);
+    os[0].addEventListener('ended', () => disconnectAll(lp, g, rv, r.p || g));
+  }
+  // dent contre dent (requin, piranha)
+  function tooth(t, f, v) {
+    noise({ t, dur: 0.035, type: 'bandpass', f0: f, q: 4, peak: 0.34 * v, attack: 0.001, pan: sfxPan });
+    tone({ t, f0: f * 0.42, peak: 0.07 * v, attack: 0.001, tau: 0.012, pan: sfxPan });
+  }
+
   function duck(amount, hold) {
     const p = N.duck.gain, now = ctx.currentTime;
     holdParam(p, now);
@@ -2064,6 +2446,97 @@
 
   // ================================================================ EFFETS
   const SFX = {
+    // --- niveau 10 : le tube des abysses ---
+    // plongée : grand souffle qui descend, « glouglou » de plus en plus grave, pluie de clochettes
+    tubeIn(k, t) {
+      const a = clamp(k, 0.3, 1.2);
+      noise({ t, dur: 1.25, type: 'lowpass', f0: 5200, f1: 260, q: 0.6, peak: 0.3 * a, attack: 0.09 });
+      noise({ t: t + 0.04, dur: 1.2, type: 'bandpass', f0: 2100, f1: 280, q: 1.4, peak: 0.2 * a, attack: 0.12, pan: -0.3 });
+      tone({ t, f0: 300, f1: 62, glide: 0.9, peak: 0.2 * a, attack: 0.05, hold: 0.35, tau: 0.16 });
+      for (let i = 0; i < 13; i++) bubble(t + 0.2 + i * 0.08 + rand(0, 0.02), 980 * Math.pow(0.88, i) * rand(0.95, 1.05), 0.045 + 0.003 * i, (0.05 + 0.004 * i) * a, (i & 1 ? 1 : -1) * 0.3);
+      [99, 94, 91, 87, 82].forEach((m, i) => bell(SB, t + 0.1 + i * 0.09, m, 0.3 * a, (i - 2) * 0.25));
+      duck(0.2, 0.7);
+    },
+    // remontée : souffle et bulles qui grimpent, harpe lumineuse, gerbe d'eau à l'arrivée
+    tubeOut(k, t) {
+      const a = clamp(k, 0.3, 1.2), T = t + 0.5;
+      noise({ t, dur: 0.75, type: 'bandpass', f0: 350, f1: 4200, q: 1, peak: 0.26 * a, attack: 0.45 });
+      for (let i = 0; i < 8; i++) bubble(t + i * 0.06, 320 * Math.pow(1.17, i), 0.045, 0.045 * a, (i & 1 ? 1 : -1) * 0.3);
+      [75, 79, 82, 87, 91, 94, 99].forEach((m, i) => {
+        harp(SB, t + 0.2 + i * 0.05, m, 0.6 * a, 0.6);
+        bell(SB, t + 0.2 + i * 0.05, m, 0.3 * a, (i - 3) * 0.2);
+      });
+      tone({ t: T, f0: 150, f1: 50, glide: 0.16, peak: 0.24 * a, attack: 0.004, tau: 0.07 });
+      noise({ t: T, dur: 0.8, type: 'lowpass', f0: 6500, f1: 600, q: 0.5, peak: 0.3 * a, attack: 0.012 });
+      noise({ t: T + 0.04, dur: 0.8, type: 'highpass', f0: 3500, f1: 5500, q: 0.4, peak: 0.06 * a, attack: 0.08, pan: 0.3 });
+      shimmer(SB, T, 0.9);
+      duck(0.2, 0.7);
+    },
+    // chant de baleine : trois longs appels graves qui se répondent (≈ 4.5 s)
+    whaleSong(k, t) {
+      const a = clamp(k, 0.05, 1.2), p = sfxPan, f = rand(0.94, 1.06);
+      whaleCall(t, 1.5, [[0, 150 * f], [0.45, 270 * f], [1, 190 * f]], 0.12 * a, p);
+      whaleCall(t + 1.45, 1.1, [[0, 250 * f], [0.3, 285 * f], [1, 165 * f]], 0.09 * a, clamp(p + 0.2, -1, 1));
+      whaleCall(t + 2.6, 1.9, [[0, 125 * f], [0.55, 340 * f], [1, 225 * f]], 0.12 * a, clamp(p - 0.2, -1, 1));
+    },
+    // chapelet de bulles le long de la paroi
+    tubeBubble(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      tubeBubbles(t, 5 + ((Math.random() * 4) | 0), 0.07 * a, N.sfxBus, sfxPan);
+    },
+    // --- signatures des voix (jouées juste avant la phrase, ≤ 0.6 s sauf la baleine)
+    // pieuvre : trois « bloub » mous + ventouse
+    sigPieuvre(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      [165, 200, 150].forEach((f, i) => tone({ t: t + i * 0.12, type: 'triangle', f0: f, f1: f * 2.3, glide: 0.1, peak: 0.2 * a, attack: 0.012, hold: 0.03, tau: 0.03, pan: sfxPan }));
+      noise({ t: t + 0.37, dur: 0.05, type: 'bandpass', f0: 900, f1: 2200, q: 3, peak: 0.16 * a, attack: 0.002, pan: sfxPan });
+    },
+    // requin : deux claquements de grandes dents, puis un petit « pouêt » raté
+    sigRequin(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      tooth(t, 1700, a);
+      tooth(t + 0.13, 1500, a);
+      tone({ t: t + 0.27, type: 'sawtooth', f0: 98, f1: 78, glide: 0.2, peak: 0.07 * a, attack: 0.015, hold: 0.12, tau: 0.03, pan: sfxPan });
+      tone({ t: t + 0.27, f0: 196, f1: 156, glide: 0.2, peak: 0.12 * a, attack: 0.015, hold: 0.12, tau: 0.03, pan: sfxPan });
+    },
+    // baudroie : le lampion tinte et scintille
+    sigBaudroie(k, t) {
+      const a = clamp(k, 0.1, 1.2), p = sfxPan;
+      [91, 98, 103, 98, 103].forEach((m, i) => bell(SB, t + i * 0.075, m, (0.75 - 0.08 * i) * a, clamp(p + (i & 1 ? 0.15 : -0.15), -1, 1)));
+      shimmer(SB, t + 0.05, 0.6 * a);
+    },
+    // piranha : mitraillette de petites dents + « iiip »
+    sigPiranha(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      for (let i = 0; i < 9; i++) tooth(t + i * 0.032, i & 1 ? 3300 : 2600, 1.1 * a);
+      tone({ t: t + 0.29, f0: 900, f1: 1900, glide: 0.07, peak: 0.08 * a, attack: 0.004, hold: 0.02, tau: 0.02, pan: sfxPan });
+    },
+    // crabe : clac clac !
+    sigCrabe(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      [[0, 1150], [0.045, 820], [0.2, 1150], [0.245, 820]].forEach(([d, f]) => {
+        noise({ t: t + d, dur: 0.05, type: 'bandpass', f0: f, q: 5, peak: 0.6 * a, attack: 0.001, pan: sfxPan });
+        tone({ t: t + d, f0: f, peak: 0.1 * a, attack: 0.001, tau: 0.018, pan: sfxPan });
+      });
+    },
+    // tortue : deux toc… toc… de carapace et un long bâillement
+    sigTortue(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      [0, 0.24].forEach((d) => {
+        noise({ t: t + d, dur: 0.06, type: 'bandpass', f0: 380, q: 4, peak: 0.4 * a, attack: 0.001, pan: sfxPan });
+        tone({ t: t + d, f0: 300, f1: 250, glide: 0.05, peak: 0.16 * a, attack: 0.002, tau: 0.03, pan: sfxPan });
+      });
+      tone({ t: t + 0.4, type: 'triangle', f0: 250, f1: 165, glide: 0.4, peak: 0.1 * a, attack: 0.08, hold: 0.15, tau: 0.07, pan: sfxPan });
+    },
+    // poisson : trois petits « plop »
+    sigPoisson(k, t) {
+      const a = clamp(k, 0.1, 1.2);
+      [620, 780, 980].forEach((f, i) => tone({ t: t + i * 0.085, f0: f, f1: f * 1.9, glide: 0.05, peak: 0.15 * a, attack: 0.004, tau: 0.022, pan: sfxPan }));
+    },
+    // baleine : un court appel grave
+    sigBaleine(k, t) {
+      whaleCall(t, 1.0, [[0, 135], [0.5, 235], [1, 150]], 0.11 * clamp(k, 0.1, 1.2), sfxPan);
+    },
     // --- niveau 7 : espace (évènements de space.js), discrets ---
     // étoile filante : « fiiiouu » qui descend + scintillement
     shootingStar(k, t) {
@@ -2899,6 +3372,22 @@
     N.uwLP.frequency.setTargetAtTime(f, now, k > 0 ? 0.04 : 0.12);
   }
 
+  // Intérieur du tube sous-marin (niveau 10) : k = 0 (dehors, strictement neutre) … 1 (au fond). Lissage interne ;
+  // peut être appelé à chaque image. Aucun nœud tant que k = 0 ; libéré 2.5 s après le retour à 0.
+  function setTube(k) {
+    if (!ready) return;
+    k = clamp(+k || 0, 0, 1);
+    if (k < 0.01) k = 0;
+    if (k === 0 && tubeK === 0) return;
+    tubeLevel(k);
+  }
+  // Une créature parle : la musique baisse (−3.5 dB à k = 1), puis remonte doucement.
+  function setTalk(k) {
+    if (!ready) return;
+    k = clamp(+k || 0, 0, 1);
+    setP(N.talkDuck.gain, 'talk', 1 - 0.33 * k, k > 0 ? 0.08 : 0.35);
+  }
+
   // Réglage fin du mixage (hors contrat, pratique pour l'intégration) : 'music'|'sfx'|'engine'|'water'|'master'.
   function setVolume(bus, v) {
     if (!(bus in MIX)) return;
@@ -2926,6 +3415,9 @@
     },
     setVolume,
     setUnderwater,
+    setTube,
+    prepTube,
+    setTalk,
     get ready() {
       return ready;
     },
@@ -2945,6 +3437,10 @@
         lastWaterCall = 0;
         FALLS = null;
         fallsBufs = null;
+        TUBE = null;
+        tubeBufs = null;
+        tubeK = tubeBubAt = 0;
+        tubeZeroAt = -1;
         fallsZeroAt = -1;
         POOLS.dino.live.length = POOLS.crowd.live.length = dying.length = 0;
         buildGraph();
@@ -2964,6 +3460,14 @@
       },
       fallsLevel(k) {
         if (ready) fallsLevel(k);
+      },
+      // niveau 10 : état du tube, pas de séquence (bulles, libération) sans horloge temps réel
+      tube: () => ({ built: !!TUBE, k: tubeK }),
+      tubeTick(now) {
+        if (TUBE) tubeTick(now);
+      },
+      waterOn(b) {
+        waterOn = !!b;
       },
     },
   };

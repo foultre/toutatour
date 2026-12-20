@@ -440,7 +440,10 @@
       const riverHW = course.isRiver && course.isRiver() && course.halfWidthAt ? course.halfWidthAt(sAim) : 0;
       // toboggan : couloir = largeur de l'eau moins une marge aux parois (plus serré dans les virages relevés)
       const slideHW = !riverHW && course.isSlide && course.isSlide() && course.halfWidthAt ? course.halfWidthAt(sAim) : 0;
-      const laneW = riverHW > 0 ? Math.max(6, Math.min(riverHW - 12, 32)) : slideHW > 0 ? Math.max(3, slideHW - 5) : halfW;
+      // tube sous-marin (et son entonnoir) : couloir étroit, 0 ailleurs
+      const tubeOn = !!(course.isTube && course.isTube());
+      const tubeHW = tubeOn && course.laneHalfAt ? course.laneHalfAt(sAim) : 0;
+      const laneW = riverHW > 0 ? Math.max(6, Math.min(riverHW - 12, 32)) : slideHW > 0 ? Math.max(3, slideHW - 5) : tubeHW > 0 ? tubeHW - 0.5 : halfW;
       let off = this._lane(sAim, laneW) * clamp(1 - curv * 1.5, 0.3, 1);
       const D = this.diff;
       // Dur / Très dur : on coupe les virages (corde côté intérieur, + = virage à droite)
@@ -526,6 +529,19 @@
         }
       }
 
+      if (tubeOn) {
+        // entonnoir / tube : jamais collé aux parois, la cible reste dans l'axe de l'embouchure
+        const hwT = course.laneHalfAt ? course.laneHalfAt(s) : 0;
+        if (hwT > 0) {
+          const edge = (lateral < 0 ? -lateral : lateral) - (hwT - 2.4);
+          if (edge > 0) {
+            const sg = lateral > 0 ? 1 : -1, q = edge * (1 + edge);
+            ax += _tA.z * sg * q;
+            az -= _tA.x * sg * q;
+          }
+        }
+      }
+
       // --- évitements ---
       this.avoidBias = 0;
       this.avoidUrg = 0;
@@ -534,7 +550,7 @@
       this.avoidBias *= gateGuard;
 
       // Très dur : bloque la ligne du joueur juste derrière (léger décalage de la cible, l'évitement reste prioritaire)
-      const blk = D && D.block > 0 && gateGuard === 1 && !riverHW && !slideHW ? D.block * this._block(racers, s, lateral) : 0;
+      const blk = D && D.block > 0 && gateGuard === 1 && !riverHW && !slideHW && !tubeHW ? D.block * this._block(racers, s, lateral) : 0;
 
       // petite imprécision humaine (faible skill) : dérive lente du cap visé
       const wob =

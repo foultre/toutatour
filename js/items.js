@@ -437,10 +437,32 @@
   const _v = new V3(), _v2 = new V3(), _pos = new V3(), _scl = new V3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
   const _m4 = new THREE.Matrix4(), _wp = new V3();
 
-  function waterH(x, z) {
+  // y : hauteur de l'objet, transmise seulement au niveau des tubes sous-marins (mer ou eau du tube ?)
+  function tubeOf() { const C = TT.Course; return C && C.isTube && C.isTube() ? C.tubeInfo() : null; }
+  function waterH(x, z, y) {
     const W = TT.Water;
-    if (W && W.heightAt) { const h = W.heightAt(x, z); if (Number.isFinite(h)) return h; }
+    if (W && W.heightAt) { const h = y != null && tubeOf() ? W.heightAt(x, z, undefined, y) : W.heightAt(x, z); if (Number.isFinite(h)) return h; }
     return 0;
+  }
+  const _tbl = { i: 0, t: 0, tube: 0, s: 0, u: 0, lat: 0, h: 0, grade: 0, dhds: 0, tx: 0, tz: -1, axisY: 0, r: 0 };
+  // missile dans un tube : glisse le long du verre (jamais à travers) et suit la pente de l'eau
+  function keepInTube(T, m, x0, y0, z0, h) {
+    const p = m.position;
+    if (!T.locate(x0, y0, z0, _tbl)) return;
+    if (T.inTube(_tbl.s + 1) < 0 || T.inTube(_tbl.s - 1) < 0) return; // à l'embouchure : libre
+    const dy = _tbl.dhds * ((p.x - x0) * _tbl.tx + (p.z - z0) * _tbl.tz);
+    p.y += dy; // la pente ne compte pas dans le lissage de hauteur
+    if (!T.locate(p.x, p.y, p.z, _tbl) && !T.locate(p.x, y0, p.z, _tbl) && T.inTube(_tbl.s) < 0) return;
+    const lim = 8.2, al = Math.abs(_tbl.lat);
+    if (al > lim - 1.2) {
+      const fwd = -Math.sin(m.heading) * _tbl.tx - Math.cos(m.heading) * _tbl.tz >= 0 ? 1 : -1;
+      const want = Math.atan2(-_tbl.tx * fwd, -_tbl.tz * fwd);
+      m.heading += wrap(want - m.heading) * Math.min(1, 9 * h);
+      if (al > lim) {
+        const d = (al - lim) * (_tbl.lat > 0 ? 1 : -1);
+        p.x += _tbl.tz * d; p.z -= _tbl.tx * d;
+      }
+    }
   }
 
   // ------------------------------------------------------------------ init : 8 InstancedMesh
@@ -702,7 +724,7 @@
   }
 
   function plouf(m) {
-    const p = m.position, h = waterH(p.x, p.z);
+    const p = m.position, h = waterH(p.x, p.z, p.y);
     _wp.set(p.x, h, p.z);
     if (TT.FX && TT.FX.splash) TT.FX.splash(_wp, 0.45);
     for (let i = 0; i < 4; i++) spawnPuff(p.x + rnd() * 0.5, h + 0.3, p.z + rnd() * 0.5, rnd(), 1.5, rnd(), 0.25, 0.7, 0.7, 0.92, 0.97, 1, 0.9, 0.3, 3, 0.4);
@@ -717,7 +739,7 @@
     const side = fx * (sp.z - m.position.z) - fz * (sp.x - m.position.x);
     if (ski.angularVelocity) ski.angularVelocity.y = side >= 0 ? MISSILE.spin : -MISSILE.spin;
     explosion(sp.x, sp.y + 1.0, sp.z, true);
-    _wp.set(sp.x, waterH(sp.x, sp.z), sp.z);
+    _wp.set(sp.x, waterH(sp.x, sp.z, sp.y), sp.z);
     if (TT.FX && TT.FX.splash) TT.FX.splash(_wp, 0.8);
     const pos = new V3(sp.x, sp.y + 1.0, sp.z);
     const shooter = m.shooter;
@@ -747,9 +769,11 @@
     }
     m.speed = Math.min(MISSILE.speed, m.speed + MISSILE.accel * h);
     const fx = -Math.sin(m.heading), fz = -Math.cos(m.heading);
+    const T = tubeOf(), x0 = p.x, y0 = p.y, z0 = p.z;
     p.x += fx * m.speed * h;
     p.z += fz * m.speed * h;
-    const wh = waterH(p.x, p.z);
+    if (T) keepInTube(T, m, x0, y0, z0, h);
+    const wh = waterH(p.x, p.z, p.y);
     if (m.diving) {
       m.vy -= 22 * h;
       p.y += m.vy * h;

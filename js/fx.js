@@ -69,7 +69,7 @@
   const _up = new THREE.Vector3(0, 1, 0);
   // Repère coque (pose rendue) et point d'émission du sillage. Réutilisés, jamais réalloués.
   const basis = { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0, m20: 0, m21: 0, m22: 1, px: 0, py: 0, pz: 0 };
-  const EM = { cx: 0, cz: 0, lx: 0, lz: 0, rx: 0, rz: 0, hx: 0, hz: 0 };
+  const EM = { cy: 0, cx: 0, cz: 0, lx: 0, lz: 0, rx: 0, rz: 0, hx: 0, hz: 0 };
   let hx = 0, hy = 0, hz = 0, ax = 0, az = 0;
   const _n = new THREE.Vector3();
   const _c = new THREE.Color();
@@ -93,29 +93,33 @@
 
   // ---------------------------------------------------------------- eau (défensif)
   const wOut = { height: 0, normal: new THREE.Vector3(0, 1, 0), velocity: new THREE.Vector3() };
-  function waterH(x, z) {
+  // y (facultatif) : hauteur de l'objet. N'est transmise qu'au niveau des tubes sous-marins (choix mer / eau du tube) ;
+  // ailleurs l'appel est strictement le même qu'avant.
+  let TUBE = false;
+  function refreshTube() { TUBE = !!(TT.Course && TT.Course.isTube && TT.Course.isTube()); }
+  function waterH(x, z, y) {
     const W = TT.Water;
     if (W) {
       try {
         let h;
-        if (typeof W.heightAt === 'function') h = W.heightAt(x, z, W.time);
+        if (typeof W.heightAt === 'function') h = TUBE ? W.heightAt(x, z, W.time, y) : W.heightAt(x, z, W.time);
         else if (typeof W.sample === 'function') h = W.sample(x, z, wOut).height;
         if (Number.isFinite(h)) return h;
       } catch (e) { /* eau pas prête */ }
     }
     return 0;
   }
-  function sampleWater(x, z) {
+  function sampleWater(x, z, y) {
     const W = TT.Water;
     let ok = false;
     if (W && typeof W.sample === 'function') {
       try {
-        const r = W.sample(x, z, wOut);
+        const r = TUBE ? W.sample(x, z, wOut, undefined, y) : W.sample(x, z, wOut);
         if (r && r !== wOut) { wOut.height = r.height; if (r.normal) wOut.normal.copy(r.normal); }
         ok = Number.isFinite(wOut.height);
       } catch (e) { ok = false; }
     }
-    if (!ok) { wOut.height = waterH(x, z); wOut.normal.set(0, 1, 0); }
+    if (!ok) { wOut.height = waterH(x, z, y); wOut.normal.set(0, 1, 0); }
     else if (!(wOut.normal.y > 0.05)) wOut.normal.set(0, 1, 0);
     return wOut;
   }
@@ -209,7 +213,7 @@
       const x = (pos[i3] += vx * dt);
       let y = (pos[i3 + 1] += vy * dt);
       const z = (pos[i3 + 2] += vz * dt);
-      if (y < P.floor[i] + 2.5 && ((i + frame) & 3) === 0) P.floor[i] = waterH(x, z);
+      if (y < P.floor[i] + 2.5 && ((i + frame) & 3) === 0) P.floor[i] = waterH(x, z, P.floor[i] + 0.3);
       const fl = P.floor[i];
       if (y < fl && vy < 0) {
         if (isConf) {
@@ -218,7 +222,7 @@
         } else {
           if (P.ring[i] > 0 && ringsLeft > 0 && rand() < P.ring[i] && R.count < MAX_RINGS - 12) {
             const s = P.size[i];
-            spawnRing(x, z, s * 1.5, 0.25 + s * 6, 0.5 + s * 4, 0, 0.8, 0);
+            spawnRing(x, z, s * 1.5, 0.25 + s * 6, 0.5 + s * 4, 0, 0.8, 0, fl);
             ringsLeft--;
           }
           kill(P, i);
@@ -286,23 +290,23 @@
   // ================================================================ ANNEAUX D'ÉCUME (InstancedMesh)
   const R = {
     count: 0,
-    x: new Float32Array(MAX_RINGS), z: new Float32Array(MAX_RINGS),
+    x: new Float32Array(MAX_RINGS), z: new Float32Array(MAX_RINGS), y: new Float32Array(MAX_RINGS),
     t: new Float32Array(MAX_RINGS), life: new Float32Array(MAX_RINGS),
     r0: new Float32Array(MAX_RINGS), r1: new Float32Array(MAX_RINGS),
     fill: new Float32Array(MAX_RINGS), alpha: new Float32Array(MAX_RINGS), seed: new Float32Array(MAX_RINGS),
     mesh: null, data: null,
   };
-  function spawnRing(x, z, r0, r1, life, fill, alpha, delay) {
+  function spawnRing(x, z, r0, r1, life, fill, alpha, delay, y) {
     if (R.count >= MAX_RINGS) return;
     if (haveCam && (x - camPos.x) * (x - camPos.x) + (z - camPos.z) * (z - camPos.z) > 160 * 160) return;
     const i = R.count++;
-    R.x[i] = x; R.z[i] = z; R.t[i] = -(delay || 0); R.life[i] = life;
+    R.x[i] = x; R.z[i] = z; R.y[i] = y || 0; R.t[i] = -(delay || 0); R.life[i] = life;
     R.r0[i] = r0; R.r1[i] = r1; R.fill[i] = fill; R.alpha[i] = alpha; R.seed[i] = rand() * 50;
   }
   function killRing(i) {
     const l = --R.count;
     if (i === l) return;
-    R.x[i] = R.x[l]; R.z[i] = R.z[l]; R.t[i] = R.t[l]; R.life[i] = R.life[l];
+    R.x[i] = R.x[l]; R.z[i] = R.z[l]; R.y[i] = R.y[l]; R.t[i] = R.t[l]; R.life[i] = R.life[l];
     R.r0[i] = R.r0[l]; R.r1[i] = R.r1[l]; R.fill[i] = R.fill[l]; R.alpha[i] = R.alpha[l]; R.seed[i] = R.seed[l];
   }
   const RING_VS = `
@@ -369,7 +373,7 @@
       const f = Math.max(0, t / R.life[i]);
       const e = 1 - (1 - f) * (1 - f);
       const rad = t < 0 ? 0.0001 : R.r0[i] + (R.r1[i] - R.r0[i]) * e;
-      const w = sampleWater(R.x[i], R.z[i]);
+      const w = sampleWater(R.x[i], R.z[i], R.y[i]);
       _q.setFromUnitVectors(_up, w.normal);
       _v.set(R.x[i], w.height + 0.07, R.z[i]);
       _s.set(rad, rad, rad);
@@ -440,17 +444,17 @@
       m.frustumCulled = false;
       m.renderOrder = 8;
       m.name = 'fx-crown';
-      crowns.push({ mesh: m, active: false, t: 0, life: 1, x: 0, z: 0, r0: 1, r1: 2, h: 1 });
+      crowns.push({ mesh: m, active: false, t: 0, life: 1, x: 0, y: 0, z: 0, r0: 1, r1: 2, h: 1 });
     }
   }
-  function spawnCrown(x, z, r0, r1, h, life) {
+  function spawnCrown(x, z, r0, r1, h, life, y) {
     let c = null;
     for (let i = 0; i < crowns.length; i++) if (!crowns[i].active) { c = crowns[i]; break; }
     if (!c) {
       c = crowns[0];
       for (let i = 1; i < crowns.length; i++) if (crowns[i].t / crowns[i].life > c.t / c.life) c = crowns[i];
     }
-    c.active = true; c.t = 0; c.life = life; c.x = x; c.z = z; c.r0 = r0; c.r1 = r1; c.h = h;
+    c.active = true; c.t = 0; c.life = life; c.x = x; c.y = y || 0; c.z = z; c.r0 = r0; c.r1 = r1; c.h = h;
     const u = c.mesh.material.uniforms;
     u.uSeed.value = rand() * 40;
     u.uSpikes.value = Math.round(rr(10, 15));
@@ -463,7 +467,7 @@
       c.t += dt;
       const f = c.t / c.life;
       if (f >= 1) { c.active = false; c.mesh.visible = false; continue; }
-      const w = sampleWater(c.x, c.z);
+      const w = sampleWater(c.x, c.z, c.y);
       const e = 1 - (1 - f) * (1 - f);
       const rad = c.r0 + (c.r1 - c.r0) * e;
       const hh = c.h * Math.pow(Math.sin(Math.PI * Math.min(1, f * 1.15)), 0.6) + 0.02;
@@ -568,7 +572,7 @@
   function createWakeState() {
     const A = () => new Float32Array(WAKE_N);
     return {
-      px: A(), pz: A(), elx: A(), elz: A(), erx: A(), erz: A(), rx: A(), rz: A(),
+      py: A(), px: A(), pz: A(), elx: A(), elz: A(), erx: A(), erz: A(), rx: A(), rz: A(),
       birth: A(), str: A(), spd: A(), fd: A(),
       hc: A(), cx: A(), cz: A(), hl: A(), lx: A(), lz: A(), hr: A(), rxs: A(), rzs: A(),
       sampled: new Uint8Array(WAKE_N), brk: new Uint8Array(WAKE_N),
@@ -578,7 +582,7 @@
   }
   function wakeSetHead(w, str, spd, fd, brk) {
     const h = w.h;
-    w.px[h] = EM.cx; w.pz[h] = EM.cz;
+    w.px[h] = EM.cx; w.pz[h] = EM.cz; w.py[h] = EM.cy;
     w.elx[h] = EM.lx; w.elz[h] = EM.lz; w.erx[h] = EM.rx; w.erz[h] = EM.rz;
     w.rx[h] = EM.hx; w.rz[h] = EM.hz;
     w.str[h] = str; w.spd[h] = spd; w.fd[h] = fd; w.birth[h] = time;
@@ -586,7 +590,7 @@
   }
   function wakeCommit(w) {
     const o = w.h, h = (w.h + 1) % WAKE_N;
-    w.px[h] = w.px[o]; w.pz[h] = w.pz[o];
+    w.px[h] = w.px[o]; w.pz[h] = w.pz[o]; w.py[h] = w.py[o];
     w.elx[h] = w.elx[o]; w.elz[h] = w.elz[o]; w.erx[h] = w.erx[o]; w.erz[h] = w.erz[o];
     w.rx[h] = w.rx[o]; w.rz[h] = w.rz[o];
     w.str[h] = w.str[o]; w.spd[h] = w.spd[o]; w.fd[h] = w.fd[o]; w.birth[h] = w.birth[o];
@@ -619,8 +623,8 @@
     const seg = clamp(speed * 0.05, 0.4, 1.25);
     if (dx * dx + dz * dz > seg * seg) wakeCommit(w);
   }
-  function sampleAt(x, z, H, GX, GZ, i) {
-    const s = sampleWater(x, z);
+  function sampleAt(x, z, H, GX, GZ, i, y) {
+    const s = sampleWater(x, z, y);
     const ny = s.normal.y > 0.3 ? s.normal.y : 0.3;
     H[i] = s.height;
     GX[i] = -s.normal.x / ny;
@@ -693,9 +697,9 @@
       const lx = w.elx[i] - prx * (drift + outB), lz = w.elz[i] - prz * (drift + outB);
       const rxp = w.erx[i] + prx * (drift + outB), rzp = w.erz[i] + prz * (drift + outB);
       if (!w.sampled[i] || i === w.h || ((i + frame) % stride) === 0) {
-        sampleAt(cx, cz, w.hc, w.cx, w.cz, i);
-        sampleAt(lx, lz, w.hl, w.lx, w.lz, i);
-        sampleAt(rxp, rzp, w.hr, w.rxs, w.rzs, i);
+        sampleAt(cx, cz, w.hc, w.cx, w.cz, i, w.py[i]);
+        sampleAt(lx, lz, w.hl, w.lx, w.lz, i, w.py[i]);
+        sampleAt(rxp, rzp, w.hr, w.rxs, w.rzs, i, w.py[i]);
         w.sampled[i] = 1;
       }
       const v = base + k * 6;
@@ -740,7 +744,7 @@
         const u = j / (NB - 1);
         const cx = bx + (ex - bx) * u, cz = bz + (ez - bz) * u;
         const hw = 0.07 + 0.28 * u;
-        const h = str > 0.02 ? waterH(cx, cz) + 0.07 : 0;
+        const h = str > 0.02 ? waterH(cx, cz, basis.py) + 0.07 : 0;
         const v = base + side * NB * 2 + j * 2;
         setV(P3, v, cx - qx * hw, h, cz - qz * hw);
         setV(P3, v + 1, cx + qx * hw, h, cz + qz * hw);
@@ -873,9 +877,9 @@
     const bx = -fx, bz = -fz;
     const L = jetL, H = jetH;
     const flow = str > 1 ? 1 : (str > 0 ? str : 0);
-    const w0 = waterH(nz.x, nz.z);
+    const w0 = waterH(nz.x, nz.z, nz.y);
     const yStart = Math.max(nz.y + 0.04, w0 + 0.03);
-    const h1 = waterH(nz.x + bx * L, nz.z + bz * L);
+    const h1 = waterH(nz.x + bx * L, nz.z + bz * L, nz.y);
     const seed = slot * 3.7 + 0.2;
     const flare = 0.14 + 0.52 * flow;
     const throat = 0.07;
@@ -949,7 +953,7 @@
   // Le décalage s'amortit pour ne pas trancher la coque quand elle s'enfonce. Avant = −Z.
   function sideAnchor(w, side, dt) {
     xform(side * 0.5, 0, 1.52);
-    const gap = sampleWater(hx, hz).height - hy;
+    const gap = sampleWater(hx, hz, hy).height - hy;
     const sink = gap > 0 ? (gap < 0.85 ? gap : 0.85) : 0;
     const aftT = 0.1 + sink * 0.4;
     const outT = 0.08 + sink * 0.18;
@@ -977,7 +981,7 @@
     if (!lok && !rok) return false;
     const aft = (w.saL + w.saR) * 0.5;
     xform(0, -0.04, 1.62 + aft);
-    EM.cx = hx; EM.cz = hz;
+    EM.cx = hx; EM.cz = hz; EM.cy = hy;
     return true;
   }
   function nozzleWorld(racer, ski) {
@@ -996,7 +1000,7 @@
   // ring < 0 : goutte du jet, fondu proche caméra comme la nappe.
   function sprayBurst(nx, ny, nzz, bx, bz, rx, rz, n, back, up, spread, life, size) {
     if (!DROPS || DROPS.n + n >= MAX_DROPS - 8) return;
-    const floorY = waterH(nx, nzz) - 0.05;
+    const floorY = waterH(nx, nzz, ny) - 0.05;
     for (let i = 0; i < n; i++) {
       const side = (rand() - 0.5) * 2;
       const u = rand() * 0.4;
@@ -1017,7 +1021,7 @@
     if (!DROPS || DROPS.n > MAX_DROPS - 20) return;
     e.dAcc += dt * (isPlayer ? 32 : 20) * e.emit;
     const cap = isPlayer ? 4 : 2;
-    const floorY = waterH(nx, nzz) - 0.05;
+    const floorY = waterH(nx, nzz, ny) - 0.05;
     const vx0 = vel.x || 0, vz0 = vel.z || 0;
     const crest = e.crest > 0 ? e.crest : 0;
     let n = 0;
@@ -1051,7 +1055,7 @@
   function churnReverse(e, nx, ny, nzz, bx, bz, rx, rz, dt) {
     if (!DROPS || DROPS.n > MAX_DROPS - 16) return;
     e.dAcc += dt * 9;
-    const floorY = waterH(nx, nzz) - 0.05;
+    const floorY = waterH(nx, nzz, ny) - 0.05;
     let n = 0;
     while (e.dAcc >= 1 && n < 2) {
       e.dAcc -= 1;
@@ -1174,7 +1178,7 @@
     I = clamp(Number.isFinite(I) ? I : 1, 0.1, 2.0);
     ivx = ivx || 0; ivz = ivz || 0;
     if (!(capH > 0)) capH = playerNear(x, z, 4) ? 1.5 : 4;
-    const hw = waterH(x, z);
+    const hw = waterH(x, z, y);
     let lod = 1;
     if (haveCam) {
       const d = Math.hypot(x - camPos.x, z - camPos.z);
@@ -1182,9 +1186,9 @@
       lod = d < 60 ? 1 : Math.max(0.25, 1 - (d - 60) / 140);
     }
     const R0 = 0.35 + 0.5 * I;
-    spawnCrown(x + ivx * 0.04, z + ivz * 0.04, R0, 0.9 + 1.9 * I, Math.min(capH < 2 ? 1.1 : capH, 0.4 + 1.3 * I), 0.55 + 0.4 * I);
-    spawnRing(x, z, 0.4 + 0.5 * I, 1.8 + 3.4 * I, 1.5 + 1.4 * I, 1, 0.95, 0);
-    if (I > 0.6) spawnRing(x, z, 0.3, 1.0 + 1.6 * I, 1.2 + I, 0, 0.85, 0.35);
+    spawnCrown(x + ivx * 0.04, z + ivz * 0.04, R0, 0.9 + 1.9 * I, Math.min(capH < 2 ? 1.1 : capH, 0.4 + 1.3 * I), 0.55 + 0.4 * I, hw);
+    spawnRing(x, z, 0.4 + 0.5 * I, 1.8 + 3.4 * I, 1.5 + 1.4 * I, 1, 0.95, 0, hw);
+    if (I > 0.6) spawnRing(x, z, 0.3, 1.0 + 1.6 * I, 1.2 + I, 0, 0.85, 0.35, hw);
     const vyMax = Math.sqrt(2 * GRAV * capH);
     const nd = Math.min(120, Math.round((30 + 60 * I) * lod));
     for (let k = 0; k < nd; k++) {
@@ -1216,7 +1220,7 @@
     if (!built) return;
     let base = C_GOLD;
     if (color != null) { try { base = color.isColor ? color : new THREE.Color(color); } catch (e) { base = C_GOLD; } }
-    const hw = waterH(x, z);
+    const hw = waterH(x, z, y);
     const yc = Math.max(y, hw) + 0.9;
     // direction vers la caméra (horizontale) : on retire cette composante des vitesses
     let tx = 0, tz = 0;
@@ -1237,7 +1241,7 @@
   function bubbleAt(x, y, z) {
     if (!built) return;
     splashAt(x, y, z, 0.6, 0, 0, 0);
-    const hw = waterH(x, z);
+    const hw = waterH(x, z, y);
     for (let k = 0; k < 22; k++) {
       _c.copy(C_SHAL).lerp(C_FOAM, rr(0.2, 0.7));
       spawn(DROPS, x + rr(-0.9, 0.9), hw + rr(0.05, 0.4), z + rr(-0.9, 0.9),
@@ -1261,7 +1265,7 @@
 
   function bubbles(x, y, z) {
     if (!built) return;
-    const hw = waterH(x, z);
+    const hw = waterH(x, z, y);
     for (let k = 0; k < 8; k++) {
       _c.copy(C_SHAL).lerp(C_FOAM, rr(0.25, 0.85));
       spawn(DROPS, x + rr(-0.25, 0.25), y + rr(0, 0.35), z + rr(-0.25, 0.25),
@@ -1271,7 +1275,7 @@
 
   function confettiAt(x, y, z) {
     if (!built) return;
-    const hw = waterH(x, z);
+    const hw = waterH(x, z, y);
     const y0 = Math.max(y, hw) + 1.2;
     for (let k = 0; k < 160; k++) {
       const a = rand() * 6.283, cone = rr(0, 0.55), sp = rr(7, 12);
@@ -1336,6 +1340,7 @@
     dt = Math.min(dt, 0.05);
     time += dt;
     frame++;
+    refreshTube();
     if (camera) {
       if (camera.getWorldPosition) camera.getWorldPosition(camPos); else camPos.copy(camera.position);
       haveCam = true;
